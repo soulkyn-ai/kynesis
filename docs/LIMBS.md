@@ -90,8 +90,8 @@ stage.act('flap')           // or [flap] in a reply
 |---|---|
 | `id` | the action the pose plays for: `wave`, `raise` or `shrug`. One pose per action |
 | `frames` | 1 to 8 drawings, shown in turn. Each is a layer id, or up to 4 layer ids drawn together |
-| `hz` | with several drawings, full cycles a second (default 3, at most 12) |
-| `hold` | seconds the pose is held (default 1.2; 0.1 to 10) |
+| `hz` | with several drawings, full cycles a second (default 1.6, at most 12). Each drawing dissolves into the next: the next comes in over it, then it goes out, so one whole drawing is always shown |
+| `hold` | seconds the pose is held (default 1.6; 0.1 to 10). The pose takes 0.26 s to come in and as long to go out |
 | `hides` | the layers not drawn while the pose shows: the body it replaces, and the arms |
 | `arms` | the arm limbs that start to lift as the pose comes in (default: every arm in `hides`). For a wave, the arm that waves |
 

@@ -67,8 +67,10 @@ export interface PoseDef {
 export interface Pose { id: string; frames: string[][]; hz: number; hold: number; hides: string[]; arms: string[] }
 /** what a pose shows at one moment */
 export interface PoseFrame {
-  /** which drawing, -1 when the pose is over */
+  /** which drawing leads (the one most shown), -1 when the pose is over */
   frame: number
+  /** how much of each drawing shows, 0..1 (times `show`): one drawing dissolves into the next instead of cutting */
+  w: number[]
   /** the drawing's opacity, 0..1 */
   show: number
   /** the opacity of the hidden arms, 1..0, and whether the other hidden layers are still drawn */
@@ -81,7 +83,9 @@ export interface PoseFrame {
 export const LIMB_LIMIT = 8
 export const POSE_LIMIT = 8
 /** seconds a pose takes to come in, and to go out */
-export const POSE_LEAD = 0.12
+export const POSE_LEAD = 0.26   // 0.12 read as a pop (Flo, 2026-12-09: "a bit too fast")
+/** the share of each drawing's turn spent dissolving into the next one */
+export const POSE_BLEND = 0.62
 /** the most a hanging arm turns while its pose comes in, and the most an action turns it when there is no pose (rad) */
 export const LEAD_TURN = 0.31
 export const FALLBACK_TURN = 0.61
@@ -163,7 +167,7 @@ export function readPoses(raw: unknown, layers: { id: string; group: string }[])
     const arms = list(d.arms, 'arms'); if (!arms) return
     const off = hides.find((x) => !body.has(x) || shown.has(x))
     if (off !== undefined) return say(`hides: "${off}" is not a body layer, or is one of the pose's own drawings`)
-    const hz = d.hz == null ? 3 : d.hz, hold = d.hold == null ? 1.2 : d.hold
+    const hz = d.hz == null ? 1.6 : d.hz, hold = d.hold == null ? 1.6 : d.hold
     if (!(hz > 0 && hz <= 12)) return say('hz must be above 0 and at most 12')
     if (!(hold >= 0.1 && hold <= 10)) return say('hold must be between 0.1 and 10 seconds')
     seen.add(d.id)
@@ -182,12 +186,25 @@ export const poseLength = (p: Pose) => p.hold + 2 * POSE_LEAD
  *  first drawing, the one nearest the arms' rest */
 export function poseAt(p: Pose, t: number, out: PoseFrame): PoseFrame {
   const end = poseLength(p)
+  const n = p.frames.length
+  if (!out.w || out.w.length !== n) out.w = new Array(n).fill(0)
+  out.w.fill(0)
   if (!(t >= 0) || t >= end) { out.frame = -1; out.show = 0; out.arms = 1; out.rest = true; out.lift = 0; out.done = t >= end; return out }
   const k = t < POSE_LEAD ? t / POSE_LEAD : t > end - POSE_LEAD ? (end - t) / POSE_LEAD : 1
   const e = k * k * (3 - 2 * k)
   out.show = e; out.arms = 1 - e; out.rest = k < 1; out.lift = e; out.done = false
-  const n = p.frames.length, h = t - POSE_LEAD
-  out.frame = n > 1 && k >= 1 && h < p.hold - 0.5 / (p.hz * n) ? Math.floor(h * p.hz * n) % n : 0
+  const h = t - POSE_LEAD
+  out.frame = 0
+  if (!(n > 1 && k >= 1 && h < p.hold - 0.5 / (p.hz * n))) { out.w[0] = 1; return out }
+  // Each drawing has a turn of 1 / (hz * n) seconds. It holds, then dissolves into the next in two steps so that one
+  // whole drawing is always there (two half-shown bodies would let the room through): the next comes in over it,
+  // then it goes out from under. A hard cut between two drawings read as jerky.
+  const turn = h * p.hz * n, i = Math.floor(turn) % n, j = (i + 1) % n, u = turn - Math.floor(turn)
+  const b = u <= 1 - POSE_BLEND ? 0 : (u - (1 - POSE_BLEND)) / POSE_BLEND
+  const ease = (x: number) => x * x * (3 - 2 * x)
+  out.w[i] = b <= 0.5 ? 1 : 1 - ease((b - 0.5) * 2)
+  out.w[j] = b <= 0.5 ? ease(b * 2) : 1
+  out.frame = b > 0.5 ? j : i
   return out
 }
 
@@ -248,7 +265,7 @@ export function actionPose(id: LimbAction, t: number, kind: 'arm' | 'wing', lead
   out.raise = raise; out.bend = bend; out.lift = lift
 }
 
-const noPose = (): PoseFrame => ({ frame: -1, show: 0, arms: 1, rest: true, lift: 0, done: false })
+const noPose = (): PoseFrame => ({ frame: -1, w: [], show: 0, arms: 1, rest: true, lift: 0, done: false })
 
 interface Run { raise: number; vr: number; bend: number; vb: number; lift: number; px: number; py: number; ppx: number; ppy: number; seen: boolean; twitchAt: number }
 
@@ -292,7 +309,12 @@ export class LimbRig {
    *  showing pose hides (an arm fades, the rest is dropped once the drawing covers it), or 1 */
   layerAlpha(layer: string): number {
     const q = this.posing, f = this.frame
-    if (this.poseLayers.has(layer)) return q && f.frame >= 0 && q.p.frames[f.frame].includes(layer) ? f.show : 0
+    if (this.poseLayers.has(layer)) {
+      if (!q || f.frame < 0) return 0
+      let a = 0
+      for (let i = 0; i < q.p.frames.length; i++) if (q.p.frames[i].includes(layer)) a = Math.max(a, f.w[i] || 0)
+      return a * f.show
+    }
     if (!q || f.frame < 0 || !q.p.hides.includes(layer)) return 1
     const i = this.byLayer.get(layer)
     return i !== undefined && this.limbs[i].kind === 'arm' ? f.arms : f.rest ? 1 : 0

@@ -156,7 +156,7 @@ test('readPoses: valid poses are read, a frame being one layer or several', () =
   assert.deepEqual(skipped, [])
   assert.deepEqual(poses[0].frames, [['pose_wave_a'], ['pose_wave_b']])
   assert.deepEqual(poses[1].frames, [['pose_raise', 'pose_raise_over']])
-  assert.deepEqual([poses[1].hz, poses[1].hold], [3, 1.2])
+  assert.deepEqual([poses[1].hz, poses[1].hold], [1.6, 1.6])   // the defaults
   assert.deepEqual(poses[1].arms, ['body', 'arm_L', 'arm_R'], 'no arms listed: every hidden layer that is an arm lifts')
 })
 
@@ -192,6 +192,10 @@ test('poseAt: fades in over the body, holds with its drawings alternating, and g
   const seen: number[] = []
   for (let k = 0; k < 7; k++) { poseAt(p, POSE_LEAD + (k + 0.5) / 6, f); seen.push(f.frame); assert.equal(f.show, 1) }
   assert.deepEqual(seen, [0, 1, 0, 1, 0, 1, 0])
+  // between two drawings: the next comes in over the first, then the first goes out; one of them is always whole
+  poseAt(p, POSE_LEAD + 0.55 / 6, f); assert.ok(f.w[0] === 1 && f.w[1] > 0 && f.w[1] < 1, 'the second drawing is coming in over the first')
+  poseAt(p, POSE_LEAD + 0.9 / 6, f); assert.ok(f.w[1] === 1 && f.w[0] > 0 && f.w[0] < 1 && f.frame === 1, 'the first is going out from under the second')
+  for (let k = 0; k < 200; k++) { poseAt(p, POSE_LEAD + (k / 200) * 1.2, f); assert.ok(Math.max(f.w[0], f.w[1]) === 1, 'never two half-shown bodies') }
   poseAt(p, end - POSE_LEAD - 0.01, f); assert.equal(f.frame, 0, 'it ends on its first drawing')
   poseAt(p, end - POSE_LEAD / 2, f); assert.ok(f.rest && Math.abs(f.show - 0.5) < 1e-6 && f.frame === 0)
   poseAt(p, end, f); assert.deepEqual([f.frame, f.show, f.arms, f.rest, f.done], [-1, 0, 1, true, true])
@@ -209,9 +213,9 @@ test('LimbRig: with a pose the gesture is a swap, and the arm turns no further t
     rig.step(1 / 240, i / 240, 0.5, still)
     most = Math.max(most, rig.poseOf(1).raise); other = Math.max(other, Math.abs(rig.poseOf(0).raise))
     const a = rig.layerAlpha('pose_wave_a'), b = rig.layerAlpha('pose_wave_b')
-    assert.ok(a === 0 || b === 0, 'one drawing at a time')
+    assert.ok(a === 0 || b === 0 || Math.max(a, b) === 1, 'one drawing at a time, or one dissolving over a whole one')
     if (b === 1) { sawB = true; assert.equal(rig.layerAlpha('body'), 0); assert.equal(rig.layerAlpha('arm_R'), 0) }
-    if (a > 0 && a < 1) assert.equal(rig.layerAlpha('body'), 1, 'the body stays under a drawing that is not whole yet')
+    if (a > 0 && a < 1 && b < 1) assert.equal(rig.layerAlpha('body'), 1, 'the body stays under a drawing that is not whole yet')
     assert.equal(rig.layerAlpha('wing_L'), 1)
     assert.equal(rig.layerAlpha('pose_raise'), 0)
   }

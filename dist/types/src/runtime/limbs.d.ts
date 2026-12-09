@@ -60,8 +60,10 @@ export interface Pose {
 }
 /** what a pose shows at one moment */
 export interface PoseFrame {
-    /** which drawing, -1 when the pose is over */
+    /** which drawing leads (the one most shown), -1 when the pose is over */
     frame: number;
+    /** how much of each drawing shows, 0..1 (times `show`): one drawing dissolves into the next instead of cutting */
+    w: number[];
     /** the drawing's opacity, 0..1 */
     show: number;
     /** the opacity of the hidden arms, 1..0, and whether the other hidden layers are still drawn */
@@ -74,7 +76,9 @@ export interface PoseFrame {
 export declare const LIMB_LIMIT = 8;
 export declare const POSE_LIMIT = 8;
 /** seconds a pose takes to come in, and to go out */
-export declare const POSE_LEAD = 0.12;
+export declare const POSE_LEAD = 0.26;
+/** the share of each drawing's turn spent dissolving into the next one */
+export declare const POSE_BLEND = 0.62;
 /** the most a hanging arm turns while its pose comes in, and the most an action turns it when there is no pose (rad) */
 export declare const LEAD_TURN = 0.31;
 export declare const FALLBACK_TURN = 0.61;
