@@ -1,0 +1,15 @@
+_docs/
+node_modules/
+out/
+.env
+*.pyc
+__pycache__/
+.venv/
+.DS_Store
+
+# The demo's characters, rooms and voices are Soulkyn's, not part of the library.
+# They sit here locally so demo/ runs; they are not committed.
+/personas/
+/packages/
+/rooms/
+/audio/

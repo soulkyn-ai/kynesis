@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kynesis example</title>
+<style>
+  :root { color-scheme: dark; --ink: #0c0a0b; --panel: #161113; --line: #33252a; --text: #eadfd9; --dim: #a08f8c; --accent: #d3223c; --gold: #e3a857; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--ink); color: var(--text); font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; overflow: hidden; }
+  body { display: grid; grid-template-columns: minmax(230px, 1fr) auto minmax(250px, 1fr); }
+
+  /* the portrait: the room behind, the character in front */
+  #frame { position: relative; height: 100vh; aspect-ratio: 3 / 4; max-width: 100vw; overflow: hidden; background: #000;
+           box-shadow: 0 0 0 1px var(--line), 0 0 120px color-mix(in srgb, var(--accent) 14%, transparent); cursor: pointer; }
+  #room { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+  #stage { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #bubble { position: absolute; left: 50%; bottom: 38px; /* under the character, never on the face */ transform: translateX(-50%); max-width: 78%; padding: 9px 14px; border-radius: 14px;
+            background: #0c0a0bd9; border: 1px solid #ffffff22; font-size: 15px; text-align: center; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  #bubble.on { opacity: 1; }
+  #frame.nosubs #bubble { display: none; }
+  #hint { position: absolute; left: 0; right: 0; bottom: 10px; text-align: center; color: #ffffffa0; font-size: 12px; text-shadow: 0 1px 3px #000; pointer-events: none; }
+
+  /* left: who she is */
+  #who { padding: 34px 28px; display: flex; flex-direction: column; justify-content: space-between; border-right: 1px solid var(--line);
+         background: linear-gradient(180deg, var(--panel), var(--ink)); }
+  h1 { font: italic 600 54px/0.95 Georgia, 'Times New Roman', serif; margin: 0 0 10px; letter-spacing: -1px; }
+  h1 small { display: block; font: 600 11px/1 ui-sans-serif, system-ui; letter-spacing: .22em; text-transform: uppercase; color: var(--accent); margin-bottom: 12px; }
+  a.tag { display: inline-block; color: var(--gold); text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--gold) 35%, transparent); font-size: 15px; }
+  a.tag:hover { border-color: var(--gold); }
+  .exp { margin-top: 18px; padding: 10px 12px; border: 1px dashed color-mix(in srgb, var(--accent) 55%, transparent); border-radius: 8px; color: var(--dim); font-size: 13px; }
+  .exp b { color: var(--text); }
+  #who footer { color: #6f6261; font-size: 11.5px; line-height: 1.5; }
+  #who footer a { color: inherit; }
+
+  /* right: what you can make her do */
+  #do { padding: 26px 22px; border-left: 1px solid var(--line); overflow-y: auto; background: var(--panel); }
+  h2 { font-size: 11px; letter-spacing: .18em; text-transform: uppercase; color: var(--dim); margin: 20px 0 8px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; }
+  button { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 12px; font: inherit; font-size: 13px; cursor: pointer; transition: border-color .15s, background .15s; }
+  button:hover { border-color: var(--accent); }
+  button.on, button.big { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.big { padding: 9px 16px; font-weight: 600; }
+  label.s { display: grid; grid-template-columns: 74px 1fr; gap: 8px; align-items: center; color: var(--dim); font-size: 12.5px; margin: 5px 0; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  ul { margin: 0; padding-left: 16px; color: var(--dim); font-size: 12.5px; } li { margin: 3px 0; } li b { color: var(--text); font-weight: 600; }
+  #note { color: var(--gold); font-size: 12px; white-space: pre-wrap; margin-top: 10px; }
+
+  @media (max-width: 1100px) { body { grid-template-columns: 1fr; grid-template-rows: auto auto auto; overflow: auto; } html, body { overflow: auto; height: auto; }
+    #frame { height: auto; width: 100vw; } #who { border: 0; } #do { border: 0; } h1 { font-size: 40px; } }
+  /* the cast: one tab per persona */
+  #cast { display: flex; gap: 8px; margin-bottom: 30px; }
+  #cast button { flex: 1; border-radius: 10px; padding: 9px 6px; text-align: center; font-weight: 600; letter-spacing: .02em; }
+  #cast button small { display: block; font-weight: 400; font-size: 10.5px; color: var(--dim); margin-top: 2px; }
+  #cast button.on small { color: #ffffffcc; }
+  #cast button:disabled { opacity: .4; cursor: default; }
+  #blurb { margin-top: 14px; color: var(--text); font: italic 16px/1.4 Georgia, serif; }
+  #frame.plain #room { display: none; }
+  #frame.plain { background: radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--accent) 22%, #14161b), #0b0c10 72%); }
+  #frame.loading #stage, #frame.loading #room { opacity: 0; } #stage, #room { transition: opacity .35s; }
+  /* while a persona's files arrive: a ring and its name, over the dark frame */
+  #loader { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 14px; color: var(--dim);
+            font-size: 13px; letter-spacing: .08em; opacity: 0; pointer-events: none; transition: opacity .2s; }
+  #frame.loading #loader { opacity: 1; }
+  #loader i { width: 42px; height: 42px; border-radius: 50%; border: 3px solid color-mix(in srgb, var(--accent) 25%, transparent);
+              border-top-color: var(--accent); animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { #loader i { animation-duration: 3s; } }
+  #frame.loading #hint { opacity: 0; }
+  textarea { width: 100%; min-height: 62px; resize: vertical; background: color-mix(in srgb, var(--accent) 6%, var(--ink)); color: var(--text);
+             border: 1px solid var(--line); border-radius: 8px; padding: 7px 9px; font: 12.5px/1.4 ui-monospace, monospace; }
+  #acted { color: var(--dim); font-size: 12px; margin-top: 6px; min-height: 1.3em; }
+  #empty { display: none; margin-top: 18px; padding: 12px; border: 1px dashed var(--line); border-radius: 8px; color: var(--dim); font-size: 13px; }
+  body.nodata #empty { display: block; } body.nodata #do > *, body.nodata #frame > * { visibility: hidden; }
+  code { font: 12px ui-monospace, monospace; color: var(--text); }
+</style>
+</head>
+<body>
+<section id="who">
+  <div>
+    <div id="cast"></div>
+    <h1><small>Kynesis · example</small><span id="name"></span></h1>
+    <a class="tag" id="tag" target="_blank" rel="noopener"></a>
+    <div id="blurb"></div>
+    <div class="exp"><b>An example page for the library.</b> It puts a persona on a stage: a character package, its room,
+      its recorded lines and its touch zones, all read from a data folder (<code>?data=</code>).</div>
+    <div id="empty"></div>
+  </div>
+  <footer>
+    Kynesis. Character engine derived from LivLiv Player (Apache-2.0); room lighting after playbanana3 (MIT).
+  </footer>
+</section>
+
+<div id="frame" class="loading">
+  <canvas id="room" aria-hidden="true"></canvas>
+  <canvas id="stage"></canvas>
+  <div id="loader"><i></i><span id="loading">loading…</span></div>
+  <div id="bubble"></div>
+  <div id="hint"></div>
+</div>
+
+<section id="do">
+  <h2>Talk</h2>
+  <div class="row"><button class="big" id="show"></button></div>
+  <div class="row" style="margin-top:6px" id="say"></div>
+  <h2>Mood</h2><div class="row" id="expr"></div>
+  <h2>Move</h2><div class="row" id="act"></div>
+  <h2>Shot</h2><div class="row" id="fit"></div>
+  <h2>Room</h2>
+  <label class="s">Lamps<input id="own" type="range" min="0" max="1.5" step="0.01" value="1"></label>
+  <label class="s">Your light<input id="str" type="range" min="0" max="4" step="0.05" value="1.4"></label>
+  <label class="s" id="bounceRow">Bounce<input id="bounce" type="range" min="0" max="2" step="0.05" value="1"></label>
+  <div class="row" style="margin-top:4px"><button id="sound" class="on">sound on</button><button id="subs" class="on">text on</button></div>
+  <h2>Act a reply</h2>
+  <textarea id="reply" spellcheck="false">[smile] Hi. [jump] Look at that! [look left] Not bad, right? [nod]</textarea>
+  <div class="row" style="margin-top:6px"><button id="actit">act it (silent)</button><button id="tool">as a tool call</button></div>
+  <div id="acted"></div>
+  <h2>Touch</h2>
+  <ul id="touch"></ul>
+  <div id="note"></div>
+</section>
+
+<script type="module">
+// An example of the Kynesis library: one page, a tab per persona. The library does the work (createStage); this page
+// only builds its buttons from what the stage says it has.
+//   ?data=<url>  the data folder (default ../): personas/index.json, personas/<id>.json, and what they name
+//   ?p=<id>      the first persona · ?volume=0 starts silent (the mouth still moves) · ?fit=frame|knee|whole
+import { createStage, parseTags, perform, fromToolCall, runBeats } from '../dist/kynesis.js'
+
+const q = new URLSearchParams(location.search)
+const $ = (id) => document.getElementById(id)
+const note = (t) => ($('note').textContent = t)
+const data = new URL(q.get('data') || '../', location.href).href.replace(/\/?$/, '/')
+const frame = $('frame'), bubble = $('bubble')
+
+const stage = createStage({ canvas: $('stage'), roomCanvas: $('room'), base: data, volume: +(q.get('volume') ?? 1) })
+window.stage = stage
+
+// ── what the stage tells the page ──
+let bubbleTimer = 0
+stage.onLine = (text, seconds) => {
+  bubble.textContent = text
+  bubble.classList.add('on')
+  clearTimeout(bubbleTimer)
+  bubbleTimer = setTimeout(() => bubble.classList.remove('on'), seconds * 1000)
+}
+stage.onMood = (id) => { for (const b of $('expr').children) b.classList.toggle('on', b.dataset.id === (id || '')) }
+
+const mk = (parent, label, fn, id) => {
+  const b = document.createElement('button')
+  b.textContent = label
+  if (id !== undefined) b.dataset.id = id
+  b.onclick = fn
+  $(parent).append(b)
+  return b
+}
+const soundLabel = () => { $('sound').classList.toggle('on', stage.volume > 0); $('sound').textContent = stage.volume > 0 ? 'sound on' : 'sound off' }
+$('sound').onclick = () => { stage.volume = stage.volume > 0 ? 0 : 1; soundLabel() }
+soundLabel()
+$('subs').onclick = () => { const on = $('subs').classList.toggle('on'); $('subs').textContent = on ? 'text on' : 'text off'; frame.classList.toggle('nosubs', !on) }
+
+// ── the cast ──
+const personas = {}
+let ids = []
+try {
+  const r = await fetch(data + 'personas/index.json')
+  if (!r.ok) throw new Error('HTTP ' + r.status)
+  ids = await r.json()
+  for (const id of ids) {
+    try { const p = await (await fetch(`${data}personas/${id}.json`)).json(); personas[id] = p } catch { continue }
+    const b = mk('cast', personas[id].name, () => show(id), id)
+    if (personas[id].handle) b.insertAdjacentHTML('beforeend', `<small>@${personas[id].handle}</small>`)
+  }
+} catch (e) { /* no data folder: said below */ }
+if (!Object.keys(personas).length) {
+  document.body.classList.add('nodata')
+  frame.classList.remove('loading')
+  $('name').textContent = 'No personas here'
+  $('empty').innerHTML = `No <code>personas/index.json</code> at <code>${data.replace(/[<&]/g, '')}</code>. Point <code>?data=</code> at a folder that has <code>personas/</code>, and the packages, rooms and audio they name.`
+}
+
+let showing = 0, on = null
+const theme = (p) => { for (const [k, v] of Object.entries(p.theme || {})) document.documentElement.style.setProperty('--' + k, v) }
+const tab = (id) => { for (const b of $('cast').children) b.classList.toggle('on', b.dataset.id === id) }
+
+async function show(id) {
+  const p = personas[id], mine = ++showing
+  stage.stop()
+  bubble.classList.remove('on')
+  note('')
+  frame.classList.add('loading')
+  $('loading').textContent = `waking ${p.name}…`
+  theme(p); tab(id)
+  try { await stage.load(p) } catch (e) {
+    if (mine !== showing) return
+    note(`${p.name} could not be loaded (${e.message})`)
+    $('loading').textContent = on ? '' : `${p.name} is not here`
+    if (on) { theme(on); tab(on.id); frame.classList.remove('loading') }
+    return
+  }
+  if (mine !== showing) return
+  on = p
+  const m = stage.model
+  history.replaceState(null, '', '?' + new URLSearchParams({ ...Object.fromEntries(q), p: id }))
+  $('name').textContent = p.name
+  $('tag').textContent = (p.url || '').replace('https://', '')
+  $('tag').href = p.url || '#'
+  $('blurb').textContent = p.blurb || ''
+  document.title = `${p.name} · Kynesis example`
+  frame.classList.toggle('plain', !stage.hasRoom)
+  if (q.get('fit')) stage.fit = q.get('fit')
+  stage.setRoomLight({ str: +$('str').value, own: +$('own').value })
+
+  for (const el of ['say', 'expr', 'act', 'fit', 'touch']) $(el).textContent = ''
+  const clips = Object.entries(p.clips || {})
+  const main = clips.find(([, c]) => c.main) || clips[0]
+  $('show').style.display = main ? '' : 'none'
+  if (main) { $('show').textContent = '▶ ' + (main[1].label || main[0]); $('show').onclick = () => stage.say(main[0]) }
+  for (const [k, c] of clips) if (!main || k !== main[0]) mk('say', c.label || k, () => stage.say(k))
+  mk('say', 'stop', () => { stage.stop(); bubble.classList.remove('on') })
+  mk('expr', 'neutral', () => stage.mood(null), '').classList.add('on')
+  for (const e of stage.expressions) mk('expr', e, () => stage.mood(e), e)
+  for (const a of ['nod', 'shake', 'tilt', 'jump', 'shy']) mk('act', a, () => (a === 'jump' ? stage.jump() : stage.act(a)))
+  for (const f of ['frame', 'knee', 'whole']) {
+    const b = mk('fit', f === 'frame' ? 'close' : f, () => { stage.fit = f; for (const x of $('fit').children) x.classList.toggle('on', x === b) })
+    b.classList.toggle('on', f === stage.fit)
+  }
+  const zones = Object.entries(p.zones || {})
+  for (const [z, d] of zones) $('touch').insertAdjacentHTML('beforeend', `<li><b>${z[0].toUpperCase() + z.slice(1)}</b>: ${d.hint || ''}</li>`)
+  $('touch').insertAdjacentHTML('beforeend', '<li><b>Double-click</b> anywhere: a jump.</li>')
+  $('hint').textContent = `move: ${p.name} watches you, the light follows · click: ${zones.map(([z]) => z).join(', ')} · double-click: jump`
+  $('bounceRow').style.display = (m.parts || []).some((x) => x.kind === 'mass') ? '' : 'none'
+  frame.classList.remove('loading')
+  document.documentElement.dataset.ready = id      // for automated checks
+  for (const other of ids) if (other !== id && personas[other]) stage.preload(personas[other]).catch(() => {})   // the next tab opens at once
+}
+
+// ── the room and the pointer ──
+$('bounce').oninput = () => { try { stage.player.setTuning({ partsMass: +$('bounce').value }) } catch (e) { note('bounce: ' + e.message) } }
+$('own').oninput = () => stage.setRoomLight({ own: +$('own').value })
+$('str').oninput = () => stage.setRoomLight({ str: +$('str').value })
+frame.addEventListener('pointermove', (e) => stage.pointer(e.clientX, e.clientY))
+
+// ── touching ──
+let clicks = 0
+frame.addEventListener('click', (e) => {
+  if (e.detail > 1 || !on) return
+  const mine = ++clicks
+  setTimeout(() => { if (mine === clicks) stage.touch(e.clientX, e.clientY) }, 230)   // a double-click is a jump, not a touch
+})
+frame.addEventListener('dblclick', () => { if (!on) return; clicks++; stage.mood('surprised', 0.9); stage.jump() })
+
+// ── a reply as a language model would write it ──
+$('actit').onclick = () => {
+  const parsed = parseTags($('reply').value, stage)
+  $('acted').textContent = `"${parsed.text}" · ${parsed.beats.length} beat(s)` + (parsed.unknown.length ? ` · not this persona's: ${parsed.unknown.join(', ')}` : '')
+  stage.stop()
+  stage.onLine?.(parsed.text, Math.max(2.5, parsed.text.length / 15 + 0.8))
+  perform(stage, parsed, null)
+}
+$('tool').onclick = () => {
+  const call = { actions: [{ emote: stage.expressions[0] || 'neutral', hold: 2 }, { do: 'nod', at: 0.3 }, { do: 'jump', at: 1.2 }, { look: 'left', at: 2 }, { look: 'center', at: 3 }] }
+  $('acted').textContent = JSON.stringify(call)
+  runBeats(stage, fromToolCall(call))
+}
+
+const first = personas[q.get('p')] ? q.get('p') : ids.find((i) => personas[i])
+if (first) await show(first)
+</script>
+</body>
+</html>

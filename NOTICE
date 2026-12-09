@@ -1,0 +1,13 @@
+Kynesis
+Copyright 2026 Soulkyn
+
+This product includes software developed by LivLiv (https://livliv.ai):
+LivLiv Player 0.6.2 (https://github.com/livliv-dev/player, commit 58a5a4f), Copyright 2026 LivLiv,
+licensed under the Apache License, Version 2.0. Its NOTICE is reproduced in upstream/NOTICE-livliv-player.
+Files of that project changed for Kynesis say so at their top. Its featured characters are not part of Kynesis.
+
+The room module (src/room.ts) adapts the method and the shadow-march shader of playbanana3
+(https://github.com/xikhar/playbanana3), MIT License; its licence text is in upstream/LICENSE-playbanana3.
+
+The "lights out" picture of a room is an idea from open-scenes (https://github.com/egeozin/open-scenes),
+MIT License (upstream/LICENSE-open-scenes); none of its code is used.
