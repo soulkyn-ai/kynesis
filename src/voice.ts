@@ -1,17 +1,32 @@
-// Modified for Kynesis, 2026: entry names in the comments (kynesis/voice); no code change.
+// Modified for Kynesis, 2026: entry names in the comments (kynesis/voice); the mouth takes the words' shapes when a clip
+// comes with its text or timings (lipSync), and voices that arrive in pieces (openStream, speakStream; see stream.ts).
 // kynesis/voice: lip sync. The mouth follows a voice (loudness, and the vowel's shape where the model has round /
 // wide mouths), and without face tracking the voice also moves the head, brows and eyes a little, the way people move
 // while they talk. Two ways in:
 //  - startLipSync: live audio (the microphone, a call's MediaStream, or an <audio> / <video> element the page plays)
 //  - createSpeech: speech clips (TTS) the player plays itself, back to back; the mouth follows each one exactly, from
-//    its loudness worked out when it is decoded and read at the moment the sound leaves the speakers
+//    its loudness worked out when it is decoded and read at the moment the sound leaves the speakers, and from its
+//    words when they come with it (visemes.ts: closed on m / b / p, round on oo / o / w, wide on ee / i / s)
 import { VoiceMeter } from './runtime/voice'
-import { SpeechPlayer, type ClipHooks } from './runtime/speech'
+import { SpeechPlayer, type ClipHooks, type HeardWords, type SpeechWords } from './runtime/speech'
 import { TalkMotion } from './runtime/talk'
+import { feedStream, openVoiceStream, type StreamOptions, type StreamSource, type VoiceStream } from './stream'
 import type { Driver, Host } from './base'
 import { factor } from './feel'
 
-export type { ClipHooks }
+export type { ClipHooks, HeardWords, SpeechWords }
+export type { StreamChunk, StreamFormat, StreamOptions, StreamPath, StreamSource, VoiceStream } from './stream'
+export { Jitter, StreamBeats, sniff } from './stream'
+export {
+  ENGLISH, MOUTH_SHAPES, SHAPE_PARAMS, englishNumber, shapeParams, soundShape, textToVisemes, timedShapes, wordVisemes,
+  type CharacterTiming, type MouthShape, type MouthTarget, type TimedShape, type Timings, type VisemeLanguage, type VisemeTiming,
+  type VisemeWord, type WordTiming,
+} from './visemes'
+export { LipPlan, voicedRuns, type LipTrack } from './runtime/lips'
+
+/** where the mouth's shape comes from: 'text' (the words of a clip that comes with them, scaled by its loudness; the
+ *  default) or 'loudness' (loudness and the sound's vowel only, as when there is no text) */
+export type LipSyncMode = 'text' | 'loudness'
 
 export interface LipSyncOptions {
   /** how much the voice also moves the head, brows and eyes: 0 (off) .. 2, default 1. Not while a face is tracked */
@@ -31,8 +46,16 @@ export interface LipSync {
 
 export interface Speech {
   /** queues a clip (a URL, audio bytes, or a fetch Response, which starts playing before it has all come); it plays
-   *  right after the ones before it. hooks: told when it starts being heard, then once when it ends or fails */
-  say(clip: string | Blob | ArrayBuffer | Response, hooks?: ClipHooks): void
+   *  right after the ones before it. hooks: told when it starts being heard, then once when it ends or fails.
+   *  words: what it says (text and / or timings), for the mouth's shapes */
+  say(clip: string | Blob | ArrayBuffer | Response, hooks?: ClipHooks, words?: SpeechWords): void
+  /** where the mouth's shape comes from (default 'text': a clip's words when it has some, see LipSyncMode) */
+  lipSync: LipSyncMode
+  /** a voice that arrives in pieces: push() them as they come; it starts on the first ones (see StreamOptions). It plays
+   *  after what is already playing; stop() silences it too */
+  openStream(options?: StreamOptions): VoiceStream
+  /** a voice from a ReadableStream, an async iterable or a fetch Response, played as it arrives */
+  speakStream(source: StreamSource, options?: StreamOptions): VoiceStream
   /** playback volume, 0..1 (default 1); 0 still plays on time, so lip sync and hooks go on */
   volume: number
   /** the mouth openness the voice gives now, 0..1 (a level meter) */
@@ -54,13 +77,14 @@ export interface Speech {
   dispose(): void
 }
 
-function mouth(read: () => number, vowel: () => number, o: LipSyncOptions): Driver {
+/** read: the mouth's openness; loud: the loudness that moves the head (the same, unless words shape the mouth) */
+function mouth(read: () => number, vowel: () => number, o: LipSyncOptions, loud = read): Driver {
   const talk = new TalkMotion()
   return {
     order: 10,
     update(f, player) {
-      const level = read(), P = f.params
-      P.mouthOpen = Math.max(P.mouthOpen, level)
+      const level = loud(), P = f.params
+      P.mouthOpen = Math.max(P.mouthOpen, loud === read ? level : read())
       P.vowel = vowel()
       const amount = o.motion ?? 1
       if (!f.tracked && amount > 0) {
@@ -91,19 +115,29 @@ export async function startLipSync(player: Host, source?: MediaStream | HTMLMedi
   }
 }
 
+export interface SpeechOptions extends LipSyncOptions {
+  /** where the mouth's shape comes from (default 'text') */
+  lipSync?: LipSyncMode
+}
+
 /** Speech clips with lip sync (TTS replies): say() queues each one */
-export function createSpeech(player: Host, options: LipSyncOptions = {}): Speech {
+export function createSpeech(player: Host, options: SpeechOptions = {}): Speech {
   const s = new SpeechPlayer()
+  s.lipSync = options.lipSync === 'loudness' ? 'loudness' : 'text'
   let volume = 1
-  const remove = player.use({ ...mouth(() => s.read(), () => s.vowel(), options), dispose: () => s.dispose() })
+  const remove = player.use({ ...mouth(() => s.read(), () => s.vowel(), options, () => s.level()), dispose: () => s.dispose() })
   const speech: Speech = {
-    say(clip, hooks) {
-      if (clip instanceof Response) { s.enqueue(clip, hooks); return }
-      if (typeof clip === 'string') { s.enqueue(new URL(clip, document.baseURI).href, hooks); return }
+    say(clip, hooks, words) {
+      if (clip instanceof Response) { s.enqueue(clip, hooks, words); return }
+      if (typeof clip === 'string') { s.enqueue(new URL(clip, document.baseURI).href, hooks, words); return }
       const u = URL.createObjectURL(clip instanceof Blob ? clip : new Blob([clip]))
       const revoke = () => URL.revokeObjectURL(u)
-      s.enqueue(u, { onStart: hooks?.onStart, onEnd: () => { revoke(); hooks?.onEnd?.() }, onFail: () => { revoke(); hooks?.onFail?.() } })
+      s.enqueue(u, { onStart: hooks?.onStart, onProgress: hooks?.onProgress, onEnd: () => { revoke(); hooks?.onEnd?.() }, onFail: () => { revoke(); hooks?.onFail?.() } }, words)
     },
+    get lipSync() { return s.lipSync },
+    set lipSync(m: LipSyncMode) { s.lipSync = m === 'loudness' ? 'loudness' : 'text' },
+    openStream: (o) => openVoiceStream(s, o),
+    speakStream(source, o) { const v = openVoiceStream(s, o); void feedStream(source, v); return v },
     get volume() { return volume },
     set volume(v: number) { if (Number.isFinite(v)) { volume = Math.max(0, Math.min(1, v)); s.setVolume(volume) } },
     get level() { return s.read() },

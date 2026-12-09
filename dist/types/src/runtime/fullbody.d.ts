@@ -51,6 +51,9 @@ export declare const FB_HIP_REACH = 0.11, FB_HIP_TILT: number, FB_SHOULDER_ANSWE
 /** a hem hangs: it stays behind this share of the hips' and the sway's sideways move, through a spring, with a little
  *  wind (face widths), never further out than FB_HEM_MAX face widths */
 export declare const FB_HEM_LAG = 0.4, FB_HEM_K = 16, FB_HEM_C = 3.2, FB_HEM_WIND = 0.018, FB_HEM_MAX = 0.3;
+/** Kynesis: in the air the hem trails the figure's vertical speed by this many seconds, on a quicker spring of its own
+ *  (about 1.7 Hz, a couple of swings after landing) */
+export declare const FB_HEM_AIR = 0.035, FB_HEM_AIR_K = 120, FB_HEM_AIR_C = 6;
 type Box = [number, number, number, number];
 type Anchors = {
     face: Box;

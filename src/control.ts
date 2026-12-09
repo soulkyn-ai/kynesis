@@ -18,7 +18,13 @@ export interface ControlStage {
   readonly persona?: { name?: string } | null
   beat(b: Beat): void
   speak(audio: string | Blob | ArrayBuffer | Response, options?: { text?: string; beats?: Beat[]; seconds?: number }): Promise<void>
+  /** a voice that arrives in pieces (see Stage.speakStream); perform() uses it for a ReadableStream or async iterable */
+  speakStream?(source: ReadableStream<StreamPiece> | AsyncIterable<StreamPiece>, options?: { text?: string; beats?: Beat[] }): unknown
 }
+/** a piece of a streamed voice (see kynesis/voice StreamChunk) */
+type StreamPiece = Uint8Array | ArrayBuffer | ArrayBufferView | Float32Array
+const streamed = (x: unknown): x is ReadableStream<StreamPiece> | AsyncIterable<StreamPiece> =>
+  !!x && typeof x === 'object' && !(x instanceof Blob) && (typeof (x as ReadableStream).getReader === 'function' || Symbol.asyncIterator in x)
 
 /** where a "look" tag or tool argument points: x, y in -1..1, y up */
 export const LOOKS: Record<string, [number, number] | null> = {
@@ -55,13 +61,15 @@ export function parseTags(raw: string, stage: Pick<ControlStage, 'expressions' |
   const expressions = new Set(stage.expressions), actions = new Set<string>(stage.actions)
   const found: { at: number; beat: Beat }[] = [], unknown: string[] = []
   let text = '', last = 0
-  for (const m of raw.matchAll(/\[([a-z_ ]{2,24})\]/gi)) {
+  // a tag may end with a strength, "[smile 0.5]": how strongly an expression shows, or an action's power
+  for (const m of raw.matchAll(/\[([a-z_ ]{2,24}?)(?:\s+(0(?:\.\d+)?|1(?:\.0+)?|\.\d+))?\]/gi)) {
     text += raw.slice(last, m.index)
     last = m.index + m[0].length
     const tag = m[1].trim().toLowerCase().replace(/\s+/g, ' '), at = text.length
+    const n = m[2] === undefined ? undefined : Math.max(0, Math.min(1, parseFloat(m[2])))
     if (tag === 'neutral') found.push({ at, beat: { mood: null } })
-    else if (expressions.has(tag)) found.push({ at, beat: { mood: tag, hold: MOOD_HOLD } })
-    else if (actions.has(tag.replace(/ /g, '_'))) found.push({ at, beat: { do: tag.replace(/ /g, '_') } })
+    else if (expressions.has(tag)) found.push({ at, beat: { mood: tag, hold: MOOD_HOLD, ...(n === undefined ? {} : { strength: n }) } })
+    else if (actions.has(tag.replace(/ /g, '_'))) found.push({ at, beat: { do: tag.replace(/ /g, '_'), ...(n === undefined ? {} : { power: n }) } })
     else if (tag.startsWith('look ') && tag.slice(5) in LOOKS) found.push({ at, beat: { look: LOOKS[tag.slice(5)] } })
     else unknown.push(tag)
   }
@@ -119,8 +127,14 @@ export function fromToolCall(args: unknown): Beat[] {
 }
 
 /** Acts a parsed reply: with audio, speaks it and fires each beat when the speech reaches its place; without audio,
- *  spreads the beats over `seconds` (default: the time it takes to read the text). Returns the timers' cancel */
-export function perform(stage: ControlStage, parsed: Pick<Parsed, 'text' | 'beats'>, audio?: string | Blob | ArrayBuffer | Response | null, seconds?: number): () => void {
+ *  spreads the beats over `seconds` (default: the time it takes to read the text). Audio still arriving (a ReadableStream
+ *  or an async iterable of pieces, on a stage with speakStream) plays as it comes, its length unknown: each beat fires
+ *  when the voice reaches its word. Returns the timers' cancel */
+export function perform(stage: ControlStage, parsed: Pick<Parsed, 'text' | 'beats'>, audio?: string | Blob | ArrayBuffer | Response | ReadableStream<StreamPiece> | AsyncIterable<StreamPiece> | null, seconds?: number): () => void {
+  if (audio && streamed(audio)) {
+    if (stage.speakStream) { stage.speakStream(audio, { text: parsed.text, beats: parsed.beats }); return () => {} }
+    audio = typeof ReadableStream !== 'undefined' && audio instanceof ReadableStream ? new Response(audio) : null   // a stage without streams: one clip
+  }
   if (audio) {
     void stage.speak(audio, { text: parsed.text, beats: parsed.beats, seconds })
     return () => {}

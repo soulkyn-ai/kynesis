@@ -14,7 +14,7 @@ await stage.load('personas/vera.json')
 stage.say('hello')                                   // a recorded line of the persona, with its body beats
 stage.speak(urlFromYourServer, { text })             // audio made at run time, lip-synced
 stage.mood('smile', 3)                               // an expression, for three seconds
-stage.act('jump')
+stage.act('jump')                                    // also nod, shake, tilt, and wave / raise / shrug / flap when the character has them
 canvas.onclick = e => stage.touch(e.clientX, e.clientY)   // the zone hit reacts: a mood, a move, a line
 ```
 
@@ -25,10 +25,24 @@ canvas.onclick = e => stage.touch(e.clientX, e.clientY)   // the zone hit reacts
 | `Player` (`dist/index.js`) | draws and animates one character package: idle, blink, gaze, expressions, actions, hair and soft-body motion, full-body stance |
 | `createSpeech` (`dist/voice.js`) | plays audio and moves the mouth with it |
 | `createRoom` (`dist/room.js`) | one picture of a room, relit in the browser from its depth and normal maps: the room's own lamps on a dimmer, a light that follows the pointer, shadows, a little parallax |
-| `createStage` (`dist/stage.js`) | puts the three together and runs a **persona**: recorded lines with beats, moods that end by themselves, a jump with real height, touch zones, the character tinted by its room |
+| `createStage` (`dist/stage.js`) | puts the three together and runs a **persona**: recorded lines with beats, moods with strength, a jump the chest, hair and hem feel, redrawn gesture poses, idle life in four styles, touch zones, the character lit by its room and by the light under the pointer |
 | control (`dist/control.js`) | lets a language model move the character: tags in its reply, or a tool call |
 
 `dist/kynesis.js` exports all of it.
+
+## Speech
+
+The mouth takes its shape from the words when the text is known, and from loudness alone when it is not. Audio can
+be a finished file or a stream that plays while it arrives:
+
+```js
+stage.speak(url, { text: 'Hi. Look at that!' })              // lips follow the words; { timings } if your TTS gives them
+const s = stage.openStream({ format: 'pcm16', sampleRate: 24000, text })
+for await (const chunk of replyAudio) s.push(chunk)          // starts talking on the first pieces
+s.end()
+```
+
+[`docs/VOICE.md`](docs/VOICE.md) has the timing formats accepted and the streaming paths per audio format.
 
 ## Driven by a language model
 
@@ -56,6 +70,8 @@ runBeats(stage, fromToolCall(toolCallArguments))
   [`docs/PERSONA.md`](docs/PERSONA.md).
 - **A room folder**: a picture, its depth map, its normal map and a lights-off version.
   [`docs/ROOM.md`](docs/ROOM.md).
+- **Limbs and poses** (optional, our extension fields in a package): arm and wing layers, and redrawn gesture
+  poses the engine swaps to. [`docs/LIMBS.md`](docs/LIMBS.md).
 
 The repository ships no characters, rooms or voices.
 
@@ -75,7 +91,7 @@ relative paths. The room is drawn on a canvas, not in a frame, so it works on si
 npm ci
 npm run build     # dist/
 npm run check     # types
-npm test          # 235 tests
+npm test          # 299 tests
 ```
 
 `dist/` is committed so a page can import it without a build step.

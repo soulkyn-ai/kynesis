@@ -1,6 +1,7 @@
 import { type AnchorName, type AttachmentAnchor } from '../anchors.js';
 import { type Labels, type ModelFiles, type ModelMeta } from './format.js';
 import { type BodyAnchors, type Fit } from './fullbody.js';
+import { LimbRig } from './limbs.js';
 import { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, smooth, type Params, type Tuning } from './params.js';
 import { type PartDef, type TouchReaction } from './parts.js';
 export { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, smooth, type Params, type Tuning };
@@ -345,6 +346,10 @@ interface GLLayer {
         i: Int32Array;
         d: Float32Array;
     }[];
+    /** an arm or a wing (rig["x-limbs"], limbs.ts): its index in Puppet.limbs, which poses this layer on top of the body's motion */
+    limb?: number;
+    /** a pose's drawing, or a layer a pose hides (rig["x-poses"]): its opacity is asked of Puppet.limbs each frame */
+    posed?: boolean;
 }
 interface Skin {
     B: number;
@@ -511,6 +516,9 @@ export declare class Puppet {
     /** where the long hair ends (the swing's reach), and the body's coverage (less swing over it), set when a model is built */
     swayBottom: number;
     bodyCover?: Field;
+    /** the character's arms and wings that are their own layers (limbs.ts); null when the model lists none */
+    limbs: LimbRig | null;
+    private limbAt;
     /** ... and which hair hangs from the head (the rest keeps to the body) */
     hairHang?: Hang;
     /** smoothed torso pose (degrees): the body lags the head */
@@ -833,6 +841,11 @@ export declare class Puppet {
     /** the long hair's swing one step: its pivot halfway between the hair's root on the head and the neck on the torso. Strength =
      *  tuning.hairBack (or hair) x tuning.hairSway (1 by default): 0 keeps every frame as before */
     private stepSway;
+    /** Kynesis: a standing figure's flight in model px (y down, so <= 0 in the air). The picture's lift is applied by the
+     *  view, after the springs: without this they never felt a takeoff or a landing. 0 on a half-body model, whose move is
+     *  already part of what its springs follow, and before the first frame */
+    private airWas;
+    private airY;
     private stepPhysics;
     /** one frame: time, physics, the mesh. `mesh` false keeps the physics going without moving the mesh (a puppet not
      *  drawn this frame: the multi-view player's drawn views, only one or two of which show at a time) */

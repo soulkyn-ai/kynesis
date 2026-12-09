@@ -1,6 +1,11 @@
 export * from './index.js';
 export { createSpeech, startLipSync, type LipSync, type LipSyncOptions, type Speech } from './voice.js';
+export { textToVisemes, wordVisemes, shapeParams, soundShape, timedShapes, englishNumber, ENGLISH, MOUTH_SHAPES, SHAPE_PARAMS, LipPlan, StreamBeats, type LipSyncMode, type SpeechOptions, type SpeechWords, type HeardWords, type MouthShape, type MouthTarget, type VisemeWord, type VisemeLanguage, type Timings, type WordTiming, type VisemeTiming, type CharacterTiming, type TimedShape, type StreamOptions, type StreamSource, type StreamChunk, type StreamFormat, type StreamPath, type VoiceStream, } from './voice.js';
 export { createRoom, roomTint, type Room, type RoomLight, type RoomScene } from './room.js';
 export { createStage, STAGE_ACTIONS, beatTime, zoneAt, type Stage, type StageAction, type StageOptions, type TouchResult } from './stage.js';
+export type { StageStreamOptions } from './stage.js';
 export type { AudioTable, Beat, Clip, Persona, Zone, ZoneAnchors, ZoneName } from './persona.js';
+export { Life, LIFE_STYLES, type LifeStyle, type LifeStyleName } from './runtime/life.js';
+export { createCharacterLight, lightGain, type CharacterLight } from './light.js';
+export { MOOD_FULL, MOOD_HINTS, moodPlan } from './mood.js';
 export { LOOKS, fromToolCall, parseTags, perform, runBeats, systemPrompt, toolSchema, type ControlStage, type Parsed } from './control.js';

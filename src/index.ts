@@ -22,6 +22,9 @@ export type { ParameterProfile, ParameterSample, ParameterRule } from './profile
 export type { ActionId, Driver, Fit, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, View } from './base'
 export type { TouchReaction } from './runtime/parts'
 import type { TouchReaction } from './runtime/parts'
+import { ARM_ACTIONS, WING_ACTIONS, type LimbAction } from './runtime/limbs'
+export type { LimbAction, LimbDef, PoseDef } from './runtime/limbs'
+import type { ActionId } from './base'
 
 /** this package's version */
 export const VERSION = '0.1.0'
@@ -219,6 +222,21 @@ export class Player extends PlayerBase<ModelInfo> {
   /** The loaded model's anchors (model.json `anchors`, in the model's own pixels): where its head, chest, hips and ground
    *  are. For hit areas and placement; null before a model is loaded. (Added for Kynesis.) */
   get anchors(): ModelDef['anchors'] | null { return this.info && !this.disposed ? this.puppet.model.anchors : null }
+
+  /** The limb actions this character can play, by the arms and wings its package lists (`rig["x-limbs"]`, docs/LIMBS.md):
+   *  `wave`, `raise`, `shrug` with arms, `flap` with wings. Empty for a character without limbs. A gesture the package
+   *  has drawn as a pose (`rig["x-poses"]`) is played by swapping to that drawing; without one the arms only turn a
+   *  little, as a hint. (Added for Kynesis.) */
+  get limbActions(): string[] { return this.info && !this.disposed ? this.puppet.limbs?.actions ?? [] : [] }
+
+  /** Plays a short move: the base player's (nod, shake, tilt, hop, shy) or a limb action (limbActions). A limb action
+   *  this character cannot play does nothing. `hop` on a character with limbs also lets them float out a little. */
+  override act(action: ActionId | LimbAction, strength = 1) {
+    const limb = (ARM_ACTIONS as readonly string[]).includes(action) || (WING_ACTIONS as readonly string[]).includes(action) || action === 'flare'
+    if (limb) { if (!this.disposed) this.puppet.limbs?.act(action as LimbAction, strength); return }
+    if (action === 'hop' && !this.disposed) this.puppet.limbs?.act('flare', strength)
+    super.act(action as ActionId, strength)
+  }
 
   /** The head or torso as drawn in the last frame, including view, action and body motion. */
   getAnchor(name: AnchorName): AttachmentAnchor | null { return this.info && !this.disposed ? this.puppet.anchor(name) : null }

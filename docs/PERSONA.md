@@ -35,6 +35,7 @@ the stage's `base`.
 | `audio` | the audio table's URL. Default `audio/<id>/audio.json` |
 | `fit` | the first shot: `frame` (head and chest), `knee`, `whole` |
 | `flicker` | the room's own lamps flicker (for candles) |
+| `idle` | how the character holds itself between lines: `calm` (default), `lively`, `shy` or `stern` |
 | `theme` | colours for the page, as the page likes. The stage reads only `light`: the colour of the light that follows the pointer in the room |
 | `clips` | named lines. `text` is what is said, `beats` what the body does meanwhile, `label` and `main` are for a page's buttons |
 | `zones` | reactions to a touch: `head`, `body`, `legs`, `skirt`, `wings`. Each may set a `mood` (kept `hold` seconds), an action (`do`, `power`) and `lines`, of which one is said, never the same twice running. `hint` is for a page's help text |

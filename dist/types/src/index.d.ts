@@ -11,6 +11,9 @@ export type { ParameterProfile, ParameterSample, ParameterRule } from './profile
 export type { ActionId, Driver, Fit, Frame, Host, LivLivErrorCode, LoadOptions, LoadProgress, PlaybackPose, PlayerOptions, View } from './base.js';
 export type { TouchReaction } from './runtime/parts.js';
 import type { TouchReaction } from './runtime/parts.js';
+import { type LimbAction } from './runtime/limbs.js';
+export type { LimbAction, LimbDef, PoseDef } from './runtime/limbs.js';
+import type { ActionId } from './base.js';
 /** this package's version */
 export declare const VERSION = "0.1.0";
 /** the engine this one is derived from (Apache-2.0) */
@@ -101,6 +104,14 @@ export declare class Player extends PlayerBase<ModelInfo> {
     /** The loaded model's anchors (model.json `anchors`, in the model's own pixels): where its head, chest, hips and ground
      *  are. For hit areas and placement; null before a model is loaded. (Added for Kynesis.) */
     get anchors(): ModelDef['anchors'] | null;
+    /** The limb actions this character can play, by the arms and wings its package lists (`rig["x-limbs"]`, docs/LIMBS.md):
+     *  `wave`, `raise`, `shrug` with arms, `flap` with wings. Empty for a character without limbs. A gesture the package
+     *  has drawn as a pose (`rig["x-poses"]`) is played by swapping to that drawing; without one the arms only turn a
+     *  little, as a hint. (Added for Kynesis.) */
+    get limbActions(): string[];
+    /** Plays a short move: the base player's (nod, shake, tilt, hop, shy) or a limb action (limbActions). A limb action
+     *  this character cannot play does nothing. `hop` on a character with limbs also lets them float out a little. */
+    act(action: ActionId | LimbAction, strength?: number): void;
     /** The head or torso as drawn in the last frame, including view, action and body motion. */
     getAnchor(name: AnchorName): AttachmentAnchor | null;
 }

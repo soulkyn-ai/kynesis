@@ -9,6 +9,8 @@ export interface Beat {
     mood?: string | null;
     /** how long the mood stays, seconds (0 or missing: until the next one) */
     hold?: number;
+    /** how strongly the mood shows, 0..1 (missing: fully). See Stage.mood */
+    strength?: number;
     /** an action: nod, shake, tilt, shy, hop, or jump (a hop with real height) */
     do?: string;
     /** the action's strength, 0..1 */
@@ -50,6 +52,8 @@ export interface Persona {
     fit?: 'frame' | 'knee' | 'whole';
     /** the room's own lamps flicker (candles) */
     flicker?: boolean;
+    /** how the character holds itself between lines: calm, lively, shy or stern (default calm). See Stage.idle */
+    idle?: 'calm' | 'lively' | 'shy' | 'stern';
     /** colours for a page, as it likes; `light` is the colour of the light that follows the pointer in the room */
     theme?: Record<string, string>;
     clips?: Record<string, Clip>;

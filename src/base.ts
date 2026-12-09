@@ -468,7 +468,7 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
     return true
   }
 
-  /** Plays a short move over whatever drives the character: nod, shake, tilt, hop, shy */
+  /** Plays a short move over whatever drives the character: nod, shake, tilt, hop, jump, shy */
   act(action: ActionId, strength = 1) {
     if ((action as string) === 'away') throw new TypeError("LivLiv: act('away') is setAway(true) now")
     this.actions.play(action, strength)
@@ -485,6 +485,14 @@ export abstract class PlayerBase<Info extends { expressions: { id: string }[] }>
 
   /** Blinks now (with the idle motion on) */
   blink() { this.idler.blink(this.clock) }
+
+  /** Kynesis: how far the idle motion goes: `wander` the head's and body's own wander, `moves` its idle moves (a glance,
+   *  a look around, a sway), each a factor on the defaults (1: as loaded; 0: none). Breathing and blinking stay */
+  setIdleAmounts(amounts: { wander?: number; moves?: number }) {
+    const st = this.idler.lv.style, ok = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0
+    if (ok(amounts.wander)) st.wander = Math.min(3, amounts.wander)
+    if (ok(amounts.moves)) { st.moves = Math.min(3, amounts.moves); this.idler.lv.moves = amounts.moves > 0 ? 1 : 0 }
+  }
 
   /** Adds a driver; returns a function that removes it. On a disposed player it is disposed at once: what started
    *  while the player went (a camera, a microphone) does not stay on */

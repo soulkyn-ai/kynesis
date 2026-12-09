@@ -211,7 +211,7 @@ export declare abstract class PlayerBase<Info extends {
     /** Shows an expression (an id from `expressions`), easing over from the one before; null goes back to neutral.
      *  weight: how strongly, 0..1. False when the model has no such expression */
     setExpression(id: string | null, weight?: number): boolean;
-    /** Plays a short move over whatever drives the character: nod, shake, tilt, hop, shy */
+    /** Plays a short move over whatever drives the character: nod, shake, tilt, hop, jump, shy */
     act(action: ActionId, strength?: number): void;
     /** Dozes (eyes closed, head down, a slow breath, expressions hidden), easing in, until setAway(false) */
     setAway(on: boolean): void;
@@ -220,6 +220,12 @@ export declare abstract class PlayerBase<Info extends {
     lookAt(x: number | null, y?: number): void;
     /** Blinks now (with the idle motion on) */
     blink(): void;
+    /** Kynesis: how far the idle motion goes: `wander` the head's and body's own wander, `moves` its idle moves (a glance,
+     *  a look around, a sway), each a factor on the defaults (1: as loaded; 0: none). Breathing and blinking stay */
+    setIdleAmounts(amounts: {
+        wander?: number;
+        moves?: number;
+    }): void;
     /** Adds a driver; returns a function that removes it. On a disposed player it is disposed at once: what started
      *  while the player went (a camera, a microphone) does not stay on */
     use(driver: Driver): () => void;

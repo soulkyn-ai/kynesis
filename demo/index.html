@@ -105,8 +105,10 @@
   <div class="row"><button class="big" id="show"></button></div>
   <div class="row" style="margin-top:6px" id="say"></div>
   <h2>Mood</h2><div class="row" id="expr"></div>
+  <label class="s">Strength<input id="strength" type="range" min="0.1" max="1" step="0.05" value="1"></label>
   <h2>Move</h2><div class="row" id="act"></div>
   <h2>Shot</h2><div class="row" id="fit"></div>
+  <h2>Idle</h2><div class="row" id="idle"></div>
   <h2>Room</h2>
   <label class="s">Lamps<input id="own" type="range" min="0" max="1.5" step="0.01" value="1"></label>
   <label class="s">Your light<input id="str" type="range" min="0" max="4" step="0.05" value="1.4"></label>
@@ -219,9 +221,11 @@ async function show(id) {
   if (main) { $('show').textContent = '▶ ' + (main[1].label || main[0]); $('show').onclick = () => stage.say(main[0]) }
   for (const [k, c] of clips) if (!main || k !== main[0]) mk('say', c.label || k, () => stage.say(k))
   mk('say', 'stop', () => { stage.stop(); bubble.classList.remove('on') })
+  if (main) mk('say', 'as a live stream', () => liveStream(p, main[1]))
   mk('expr', 'neutral', () => stage.mood(null), '').classList.add('on')
-  for (const e of stage.expressions) mk('expr', e, () => stage.mood(e), e)
+  for (const e of stage.expressions) mk('expr', e, () => stage.mood(e, 0, +$('strength').value), e)
   for (const a of ['nod', 'shake', 'tilt', 'jump', 'shy']) mk('act', a, () => (a === 'jump' ? stage.jump() : stage.act(a)))
+  for (const a of stage.player.limbActions) mk('act', a, () => stage.act(a))   // wave, raise, shrug, flap: only what this character's arms and wings can do
   for (const f of ['frame', 'knee', 'whole']) {
     const b = mk('fit', f === 'frame' ? 'close' : f, () => { stage.fit = f; for (const x of $('fit').children) x.classList.toggle('on', x === b) })
     b.classList.toggle('on', f === stage.fit)
@@ -231,12 +235,22 @@ async function show(id) {
   $('touch').insertAdjacentHTML('beforeend', '<li><b>Double-click</b> anywhere: a jump.</li>')
   $('hint').textContent = `move: ${p.name} watches you, the light follows · click: ${zones.map(([z]) => z).join(', ')} · double-click: jump`
   $('bounceRow').style.display = (m.parts || []).some((x) => x.kind === 'mass') ? '' : 'none'
+  idleShown()
   frame.classList.remove('loading')
   document.documentElement.dataset.ready = id      // for automated checks
   for (const other of ids) if (other !== id && personas[other]) stage.preload(personas[other]).catch(() => {})   // the next tab opens at once
 }
 
 // ── the room and the pointer ──
+// how the character holds itself between lines (the persona's `idle` picks one on load)
+for (const name of ['calm', 'lively', 'shy', 'stern']) {
+  const b = document.createElement('button')
+  b.textContent = name; b.dataset.id = name
+  b.onclick = () => { stage.idle = name; for (const x of $('idle').children) x.classList.toggle('on', x === b) }
+  $('idle').append(b)
+}
+const idleShown = () => { for (const x of $('idle').children) x.classList.toggle('on', x.dataset.id === stage.idle) }
+idleShown()
 $('bounce').oninput = () => { try { stage.player.setTuning({ partsMass: +$('bounce').value }) } catch (e) { note('bounce: ' + e.message) } }
 $('own').oninput = () => stage.setRoomLight({ own: +$('own').value })
 $('str').oninput = () => stage.setRoomLight({ str: +$('str').value })
@@ -250,6 +264,39 @@ frame.addEventListener('click', (e) => {
   setTimeout(() => { if (mine === clicks) stage.touch(e.clientX, e.clientY) }, 230)   // a double-click is a jump, not a touch
 })
 frame.addEventListener('dblclick', () => { if (!on) return; clicks++; stage.mood('surprised', 0.9); stage.jump() })
+
+// ── a voice that arrives in pieces: the main clip, decoded here and pushed as 16-bit PCM slices of random length (odd
+// ones too) with 20-80 ms between them, the way a speech server streams a reply. ?stall=400 adds one 400 ms stall
+// after two seconds of sound, to see the buffer run dry and recover ──
+async function liveStream(p, clip) {
+  stage.stop()
+  const table = await (await fetch(new URL(p.audio || `audio/${p.id}/audio.json`, data))).json()
+  const rec = table[clip.text]
+  if (!rec) { note('no recording for this line'); return }
+  const coded = await (await fetch(new URL(rec.file, data))).arrayBuffer()
+  const pcm = (await new OfflineAudioContext(1, 1, 24000).decodeAudioData(coded)).getChannelData(0)
+  const bytes = new Uint8Array(pcm.length * 2), view = new DataView(bytes.buffer)
+  pcm.forEach((x, i) => view.setInt16(i * 2, Math.max(-32768, Math.min(32767, Math.round(x * 32767))), true))
+  const stall = +(q.get('stall') || 0)
+  let underruns = 0, path = ''
+  const s = window.live = stage.openStream({ format: 'pcm16', sampleRate: 24000, text: clip.text, beats: clip.beats,
+    onPath: (x) => { path = x }, onUnderrun: () => { underruns++; note(`live stream: ran dry ${underruns}×, waiting for sound`) },
+    onEnd: () => note(`live stream (${path}): over, ran dry ${underruns}×`) })
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms))
+  // a server that keeps up with real time, 150 ms ahead (timers run late on a busy page, so the slices are sized by the
+  // clock, not counted)
+  const t0 = performance.now()
+  for (let at = 0, stalled = false, lost = 0; at < bytes.length && !s.ended;) {
+    const due = ((performance.now() - t0 - lost) / 1000) * 48000 + 0.15 * 48000
+    while (at < Math.min(due, bytes.length)) {
+      const size = 1440 + Math.floor(Math.random() * 2880)   // 30-90 ms of sound, any number of bytes
+      s.push(bytes.slice(at, at + size)); at += size
+    }
+    if (stall && !stalled && at > 2 * 48000) { stalled = true; const w = performance.now(); await wait(stall); lost += performance.now() - w }
+    await wait(20 + Math.random() * 60)
+  }
+  s.end()
+}
 
 // ── a reply as a language model would write it ──
 $('actit').onclick = () => {

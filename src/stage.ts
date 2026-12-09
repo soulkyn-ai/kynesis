@@ -11,9 +11,14 @@
 // Everything a persona names (its package, room and audio table) is a URL relative to `base`.
 import { Player, type ModelInfo } from './index'
 import { createSpeech, type Speech } from './voice'
+import { StreamBeats, feedStream, type StreamOptions, type StreamSource, type VoiceStream } from './stream'
+import type { Timings } from './visemes'
 import { createRoom, type Room, type RoomLight } from './room'
 import { beatTime, pickLine, zoneAt, type AudioTable, type Beat, type Persona, type ZoneAnchors, type ZoneName } from './persona'
 import type { ActionId, Fit } from './base'
+import { createCharacterLight, lampStrength, type CharacterLight } from './light'
+import { Life, LIFE_STYLES, type LifeStyleName } from './runtime/life'
+import { MoodHint, moodPlan } from './mood'
 
 export type { AudioTable, Beat, Clip, Persona, Zone, ZoneAnchors, ZoneName } from './persona'
 export { beatTime, zoneAt } from './persona'
@@ -29,12 +34,27 @@ export interface StageOptions {
   volume?: number
   /** tint the character with the room's light and lay its shadow on the room's floor (default true; needs roomCanvas) */
   lit?: boolean
+  /** less motion: only breathing and blinking between lines, no idle life. 'auto' (the default) follows the visitor's
+   *  `prefers-reduced-motion` setting */
+  reducedMotion?: boolean | 'auto'
+  /** a seed for the idle life, so it plays the same again (tests, recordings); missing, it is random */
+  seed?: number
   /** the character's eyes follow the pointer: 'page', 'canvas' or false (default 'page') */
   followPointer?: 'page' | 'canvas' | false
+  /** where the mouth's shape comes from: 'text' (the default: the words of a line, scaled by its loudness) or 'loudness'
+   *  (loudness and the sound's vowel only). See docs/VOICE.md */
+  lipSync?: 'text' | 'loudness'
+}
+
+/** a voice stream on the stage: the stream's options, and beats fired as its words are reached */
+export interface StageStreamOptions extends StreamOptions {
+  beats?: Beat[]
 }
 
 /** the actions act() takes: the player's own, and `jump` (a hop with real height) */
 export const STAGE_ACTIONS = ['nod', 'shake', 'tilt', 'shy', 'hop', 'jump'] as const
+/** ... and the ones a character with arms or wings of its own adds (Player.limbActions says which it has) */
+export const LIMB_ACTIONS = ['wave', 'raise', 'shrug', 'flap'] as const
 export type StageAction = (typeof STAGE_ACTIONS)[number]
 
 export interface TouchResult { zone: ZoneName; line: string | null }
@@ -63,14 +83,23 @@ export interface Stage {
   preload(persona: Persona | string): Promise<void>
   /** says a clip of the persona (by its id) or any line (by its words). With a recording in the audio table it is
    *  spoken with lip sync and its beats; without one, only onLine fires and the beats at 0 happen. Returns whether it was spoken */
-  say(what: string, options?: { beats?: Beat[]; hold?: number }): boolean
+  say(what: string, options?: { beats?: Beat[]; hold?: number; timings?: Timings }): boolean
   /** speaks audio that is not in the table (a URL, bytes, or a fetch Response from a voice server), with beats.
    *  `seconds` is the clip's length when known; without it a URL's length is read from its header before it plays */
-  speak(audio: string | Blob | ArrayBuffer | Response, options?: { text?: string; beats?: Beat[]; seconds?: number }): Promise<void>
+  speak(audio: string | Blob | ArrayBuffer | Response, options?: { text?: string; beats?: Beat[]; seconds?: number; timings?: Timings }): Promise<void>
+  /** a voice that arrives in pieces (a reply being spoken as it is made): push() them as they come; the character starts
+   *  talking on the first ones. Interrupts what was being said; say(), speak() or another stream interrupts it */
+  openStream(options?: StageStreamOptions): VoiceStream
+  /** the same from a ReadableStream, an async iterable or a fetch Response */
+  speakStream(source: StreamSource, options?: StageStreamOptions): VoiceStream
   /** silence, and the pending beats are dropped */
   stop(): void
-  /** shows an expression (null: neutral) for `seconds` (0: until the next one). An expression the package lacks is neutral */
-  mood(id: string | null, seconds?: number): void
+  /** shows an expression (null: neutral) for `seconds` (0: until the next one), at `strength` 0..1 (default 1). Under
+   *  0.5 the face stays the neutral drawing and the pose hints at the mood (brows, lids, head); from 0.5 up the
+   *  package's redrawn face shows. An expression the package lacks is neutral */
+  mood(id: string | null, seconds?: number, strength?: number): void
+  /** how the character holds itself between lines: calm, lively, shy or stern. A persona's `idle` sets it on load */
+  idle: LifeStyleName
   act(name: string, power?: number): void
   /** does one beat now */
   beat(b: Beat): void
@@ -112,7 +141,7 @@ export function createStage(options: StageOptions): Stage {
   const base = new URL(options.base ?? '.', document.baseURI).href
   const at = (rel: string) => new URL(rel, base).href
   const player = new Player(canvas, { followPointer: options.followPointer ?? 'page' })
-  const speech = createSpeech(player)
+  const speech = createSpeech(player, { lipSync: options.lipSync })
   speech.volume = options.volume ?? 1
   let room: Room | null = null
   if (options.roomCanvas) { try { room = createRoom(options.roomCanvas) } catch { room = null } }
@@ -121,7 +150,7 @@ export function createStage(options: StageOptions): Stage {
   let persona: Persona | null = null, model: ModelInfo | null = null, audio: AudioTable = {}, anchors: ZoneAnchors | null = null
   let hasRoom = false, showing = 0, spoken = 0, disposed = false
   let timers: ReturnType<typeof setTimeout>[] = [], moodTimer: ReturnType<typeof setTimeout> | undefined
-  let lift = 0, liftRaf = 0
+  let lift = 0   // how high the figure is off its ground line, as a share of the canvas (the floor shadow stays down)
   const lastLine: Record<string, number> = {}
   const known = new Map<string, Promise<{ persona: Persona; audio: AudioTable }>>()
 
@@ -156,40 +185,68 @@ export function createStage(options: StageOptions): Stage {
     if (!(x1 - x0) || !(y1 - y0)) { room.feet(null); return }
     const cx = (anchors.head.cx - x0) / (x1 - x0), gy = (ground - y0) / (y1 - y0) + lift   // the shadow stays down while she is up
     const half = ((anchors.chest?.rx ?? anchors.head.rx * 1.6) * 1.25) / (x1 - x0)
-    room.feet({ x: cx, y: gy, width: half, strength: 0.5 * Math.max(0.35, 1 - lift * 6) })
+    // the lamp pushes the shadow to the far side and stretches it a little
+    const S = room.settings, away = lampStrength(S.str) * Math.max(-1, Math.min(1, (cx - (S.px + 0.5)) * 2))
+    room.feet({ x: cx + away * half * 0.45, y: gy, width: half * (1 + 0.3 * Math.abs(away)), strength: 0.5 * Math.max(0.35, 1 - lift * 6) })
   }
-  player.onFrame = () => { shadow() }
+  // ── the lamp that follows the pointer in the room also lights the character, from its side ──
+  let lamp: CharacterLight | null = null
+  if (lit) {
+    try { const gl = canvas.getContext('webgl2'); if (gl) lamp = createCharacterLight(gl) } catch { lamp = null }
+  }
+  const hex = (c: string): [number, number, number] => [1, 3, 5].map((i) => (parseInt(c.slice(i, i + 2), 16) || 0) / 255) as [number, number, number]
+  function lampOn() {
+    if (!lamp || !room || !hasRoom) return
+    const S = room.settings
+    lamp.draw({ x: S.px + 0.5, y: 0.5 - S.py, color: hex(S.col), strength: lampStrength(S.str) })
+  }
+  player.onFrame = (pose) => { lift = Math.max(0, pose.move.y); shadow(); lampOn() }
+
+  // ── idle life: what a standing person does between lines, on top of the engine's own idle ──
+  const calm = options.reducedMotion === true || (options.reducedMotion !== false && typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches)
+  const life = new Life('calm', options.seed)
+  life.reduced = calm
+  let idleName: LifeStyleName = 'calm', actUntil = 0
+  function setIdle(name: LifeStyleName) {
+    if (!(name in LIFE_STYLES)) return
+    idleName = name; life.style = LIFE_STYLES[name]
+    player.setIdleAmounts(calm ? { wander: 0.25, moves: 0 } : { wander: life.style.wander, moves: life.style.moves })
+  }
+  setIdle('calm')
+  const hint = new MoodHint()
+  const unlife = player.use({ order: 1, update(f) {
+    // quiet while a line is spoken or an action plays: the body is busy then
+    f.add(life.update(f.dt, f.params.mouthOpen > 0.05 || performance.now() < actUntil))
+    f.add(hint.update(f.dt))
+  } })
 
   const stopBeats = () => { timers.forEach(clearTimeout); timers = [] }
   function stop() { speech.stop(); stopBeats(); spoken++ }
 
-  function mood(id: string | null, seconds = 0) {
+  function mood(id: string | null, seconds = 0, strength = 1) {
     const has = !!id && !!model?.expressions.some((e) => e.id === id)
-    player.setExpression(has ? id : null)
+    // strength is not opacity (a half-shown face is two faces at once): under MOOD_FULL the pose hints at the mood,
+    // from there up the redrawn face shows whole. The engine eases the face in and out, the hint eases itself
+    const plan = moodPlan(strength)
+    player.setExpression(has && plan.face ? id : null)
+    hint.set(has ? id : null, plan.hint)
     clearTimeout(moodTimer)
     if (has && seconds > 0) moodTimer = setTimeout(() => mood(null), seconds * 1000)
     stage.onMood?.(has ? id : null)
   }
-  // a hop (crouch, flight, landing) plus height on the whole figure: the hop alone lifts a standing character very little
+  // the engine's jump: a crouch, a ballistic flight and a landing that gives. It is a body motion, not a camera move,
+  // so the hair, a chest mass and a skirt's hem feel the takeoff and the landing
   function leap(power = 1) {
-    const p = Math.max(0, Math.min(1.5, power))
-    player.act('hop', Math.min(1, p))
-    cancelAnimationFrame(liftRaf)
-    const t0 = performance.now(), up = 0.075 * p
-    const step = (now: number) => {
-      const t = (now - t0) / 1000
-      lift = t < 0.16 || t > 0.56 ? 0 : up * Math.sin(((t - 0.16) / 0.4) * Math.PI)
-      player.view.y = lift
-      if (t < 0.6) liftRaf = requestAnimationFrame(step); else { lift = 0; player.view.y = 0 }
-    }
-    liftRaf = requestAnimationFrame(step)
+    player.act('jump', Math.max(0, Math.min(1.5, power)))
   }
   function act(name: string, power = 1) {
+    actUntil = performance.now() + (name === 'shy' || name === 'tilt' ? 2400 : 1200)   // the idle life waits for it
     if (name === 'jump') leap(power)
     else if ((['nod', 'shake', 'tilt', 'shy', 'hop'] as string[]).includes(name)) player.act(name as ActionId, Math.max(0, Math.min(1, power)))
+    else if ((LIMB_ACTIONS as readonly string[]).includes(name)) player.act(name as (typeof LIMB_ACTIONS)[number], Math.max(0, Math.min(1.5, power)))
   }
   function beat(b: Beat) {
-    if ('mood' in b) mood(b.mood || null, b.hold ?? 0)
+    if ('mood' in b) mood(b.mood || null, b.hold ?? 0, b.strength ?? 1)
     if (b.do) act(b.do, b.power ?? 1)
     if ('look' in b) player.lookAt(b.look ? b.look[0] : null, b.look ? b.look[1] : 0)
   }
@@ -198,7 +255,7 @@ export function createStage(options: StageOptions): Stage {
   }
   const timed = (b: Beat) => typeof b.pos === 'number' || typeof b.at === 'string'
 
-  function play(clip: string | Blob | ArrayBuffer | Response, text: string, beats: Beat[], seconds: number, hold?: number) {
+  function play(clip: string | Blob | ArrayBuffer | Response, text: string, beats: Beat[], seconds: number, hold?: number, timings?: Timings) {
     speech.unlock()
     stop()
     const mine = spoken
@@ -210,10 +267,10 @@ export function createStage(options: StageOptions): Stage {
       },
       onEnd: () => { if (mine === spoken) stage.onQuiet?.() },
       onFail: () => { if (mine === spoken) stage.onQuiet?.() },
-    })
+    }, { text, timings })
   }
 
-  function say(what: string, o: { beats?: Beat[]; hold?: number } = {}): boolean {
+  function say(what: string, o: { beats?: Beat[]; hold?: number; timings?: Timings } = {}): boolean {
     const clip = persona?.clips?.[what]
     const text = clip ? clip.text : what, beats = o.beats ?? clip?.beats ?? []
     const rec = audio[text]
@@ -223,11 +280,11 @@ export function createStage(options: StageOptions): Stage {
       for (const b of beats) if (!timed(b) && !(typeof b.at === 'number' && b.at > 0)) beat(b)
       return false
     }
-    play(at(rec.file), text, beats, rec.seconds, o.hold)
+    play(at(rec.file), text, beats, rec.seconds, o.hold, o.timings)
     return true
   }
 
-  async function speak(clip: string | Blob | ArrayBuffer | Response, o: { text?: string; beats?: Beat[]; seconds?: number } = {}) {
+  async function speak(clip: string | Blob | ArrayBuffer | Response, o: { text?: string; beats?: Beat[]; seconds?: number; timings?: Timings } = {}) {
     const beats = o.beats ?? [], text = o.text ?? ''
     let seconds = o.seconds ?? 0
     if (!seconds && typeof clip === 'string' && beats.some(timed)) {
@@ -239,7 +296,29 @@ export function createStage(options: StageOptions): Stage {
       })
     }
     if (!seconds) seconds = Math.max(1.5, text.length / 15)
-    play(typeof clip === 'string' ? new URL(clip, base).href : clip, text, beats, seconds)
+    play(typeof clip === 'string' ? new URL(clip, base).href : clip, text, beats, seconds, undefined, o.timings)
+  }
+
+  // a voice arriving in pieces: its beats fire as its words are reached (its length is not known)
+  function openStream(o: StageStreamOptions = {}): VoiceStream {
+    speech.unlock()
+    stop()
+    const mine = spoken, text = o.text ?? ''
+    const run = o.beats?.length ? new StreamBeats(o.beats, (b) => { if (mine === spoken) beat(b) }, text) : null
+    return speech.openStream({
+      ...o,
+      onStart: () => {
+        if (mine === spoken && text) stage.onLine?.(text, Math.max(1.6, text.length / 15 + 0.8))
+        o.onStart?.()
+      },
+      onProgress: (heard, words) => { run?.progress(heard, words); o.onProgress?.(heard, words) },
+      onEnd: () => { if (mine === spoken) stage.onQuiet?.(); o.onEnd?.() },
+    })
+  }
+  function speakStream(source: StreamSource, o: StageStreamOptions = {}): VoiceStream {
+    const s = openStream(o)
+    void feedStream(source, s)
+    return s
   }
 
   const point = (clientX: number, clientY: number) => {
@@ -315,6 +394,7 @@ export function createStage(options: StageOptions): Stage {
     if (room && folder) hasRoom = await room.load(folder).then((ok) => ok, () => false)
     if (mine !== showing || disposed) return info
     if (room) room.set({ flicker: !!per.flicker, ...(per.theme?.light ? { col: per.theme.light } : {}) })
+    setIdle(per.idle && per.idle in LIFE_STYLES ? per.idle : 'calm')
     relight()
     stage.onMood?.(null)
     stage.onReady?.(per, info)
@@ -326,15 +406,18 @@ export function createStage(options: StageOptions): Stage {
     get persona() { return persona },
     get model() { return model },
     get expressions() { return model ? model.expressions.map((e) => e.id) : [] },
-    actions: STAGE_ACTIONS,
+    get actions() { return [...STAGE_ACTIONS, ...player.limbActions] },   // the limb actions only when this character has the limbs
     get hasRoom() { return hasRoom },
     get volume() { return speech.volume },
     set volume(v: number) { speech.volume = v },
     get fit() { return player.view.fit ?? 'frame' },
     set fit(f: Fit) { player.view.fit = f },
     load, preload, say, speak, stop, mood, act, beat, touch,
+    openStream, speakStream,
+    get idle() { return idleName },
+    set idle(name: LifeStyleName) { setIdle(name) },
     zoneAt: zone,
-    jump(power = 1) { leap(power); line('jump', persona?.jump) },
+    jump(power = 1) { actUntil = performance.now() + 1200; leap(power); line('jump', persona?.jump) },
     lookAt(x, y = 0) { player.lookAt(x, y) },
     setRoomLight(changes) { room?.set(changes); relight() },
     pointer(clientX, clientY) {
@@ -345,8 +428,9 @@ export function createStage(options: StageOptions): Stage {
     dispose() {
       if (disposed) return
       disposed = true
-      stop(); clearTimeout(moodTimer); cancelAnimationFrame(liftRaf)
+      stop(); clearTimeout(moodTimer)
       speech.dispose(); player.dispose(); room?.dispose()
+      unlife(); lamp?.dispose()
       holder?.remove(); canvas.style.filter = ''
     },
   }

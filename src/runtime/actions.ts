@@ -1,13 +1,14 @@
+// Modified for Kynesis, 2026: `jump`, a hop with real height (a deeper crouch, a ballistic flight, a landing that gives).
 // Actions: short moves on top of whatever drives the character (webcam, idle, voice), the way VTube Studio plays a
 // one-shot animation over tracking. Each is a curve of parameter offsets that fades in and out (~0.2 s), so starting
 // one mid-move or pressing it again never jumps. "away" is a state, not a move: eyes closed, head down, slow breath,
 // until it is turned off (or, entered because no face was seen for a while, until a face is back for a second).
 import { smooth, type Params } from './params'
 
-export type ActionId = 'nod' | 'shake' | 'tilt' | 'hop' | 'shy' | 'away'
+export type ActionId = 'nod' | 'shake' | 'tilt' | 'hop' | 'jump' | 'shy' | 'away'
 
 type Move = { offsets: Partial<Params>; x: number; y: number }
-const DUR: Record<Exclude<ActionId, 'away'>, number> = { nod: 0.95, shake: 1.05, tilt: 1.8, hop: 0.65, shy: 2.4 }
+const DUR: Record<Exclude<ActionId, 'away'>, number> = { nod: 0.95, shake: 1.05, tilt: 1.8, hop: 0.65, jump: 1.0, shy: 2.4 }
 const env = (t: number, d: number) => smooth(0, 0.18, t) * (1 - smooth(d - 0.22, d, t))
 
 /** offsets at t seconds into an action (y: share of the picture's height, up). grounded (a full-body model):
@@ -23,8 +24,26 @@ function curve(id: Exclude<ActionId, 'away'>, t: number, grounded = false): Move
       : grounded ? -0.012 * Math.sin((Math.PI * Math.min(t - 0.6, 0.05)) / 0.05) : 0
     o.angleY = t > 0.2 && t < 0.6 ? 5 * Math.sin((Math.PI * (t - 0.2)) / 0.4) * e : 0
   }
+  if (id === 'jump') {
+    y = jumpY(t, grounded)
+    o.angleY = t > JUMP.up && t < JUMP.land ? 6 * Math.sin((Math.PI * (t - JUMP.up)) / (JUMP.land - JUMP.up)) * e : t >= JUMP.land ? -5 * landing(t) : 0
+  }
   if (id === 'shy') { o.angleY = -12 * e; o.angleX = 9 * e; o.angleZ = -4 * e; o.eyeBallX = 0.7 * e; o.eyeBallY = -0.5 * e }
   return { offsets: o, x: 0, y }
+}
+
+/** a jump's times (s): the crouch ends at `up`, the feet are back on the ground at `land`; its height and depths are
+ *  shares of the picture's height. The flight is a parabola, as a thrown body's: it leaves and lands at speed, which is
+ *  what the hair, the chest and the hem feel */
+export const JUMP = { up: 0.2, land: 0.64, height: 0.115, crouch: 0.035, dip: 0.028 }
+/** the give after landing: a damped dip, 0 before `land` */
+const landing = (t: number) => (t < JUMP.land ? 0 : Math.exp(-(t - JUMP.land) * 9) * Math.sin((t - JUMP.land) * 22))
+/** a jump's vertical move at t (y up). A half-body picture cannot leave its cut edge: it gets a third of the height */
+export function jumpY(t: number, grounded = true): number {
+  const J = JUMP, h = grounded ? J.height : J.height / 3
+  if (t < J.up) return -J.crouch * Math.sin((Math.PI * t) / J.up)
+  if (t < J.land) { const u = (t - J.up) / (J.land - J.up); return h * 4 * u * (1 - u) }
+  return grounded ? -J.dip * landing(t) : 0
 }
 
 /** the away pose (the player eases toward it by awayW, after everything else, and undoes it next frame) */
@@ -46,7 +65,7 @@ export class ActionPlayer {
   play(id: ActionId, strength = 1) {
     if (id === 'away') { this.setAway(!this.away); return }
     for (const p of this.playing) if (p.id === id && p.out < 0) p.out = 0  // pressed again: the running one fades out
-    this.playing.push({ id, t: 0, out: -1, strength: Number.isFinite(strength) ? Math.max(0, Math.min(1, strength)) : 1 })
+    this.playing.push({ id, t: 0, out: -1, strength: Number.isFinite(strength) ? Math.max(0, Math.min(id === 'jump' ? 1.5 : 1, strength)) : 1 })
   }
   setAway(on: boolean, auto = false) { this.away = on; this.auto = on && auto }
   get busy() { return this.playing.length > 0 || this.awayW > 0 }

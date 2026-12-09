@@ -18,9 +18,10 @@
 //  - body: lags the head turn / tilt, breathes (shoulders + chest), optional chest spring
 import { projectedAnchor, type AnchorName, type AttachmentAnchor } from '../anchors'
 import { LIMITS, coded, latticeOf, readModel, type Labels, type ModelFiles, type ModelMeta } from './format'
-import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
+import { CROUCH_CAM, FB_ANKLE, FB_ANKLE_BAND, FB_CAM_SWAY, FB_GAIN, FB_HEM_AIR, FB_HEM_AIR_C, FB_HEM_AIR_K, FB_HEM_C, FB_HEM_K, FB_HEM_LAG, FB_HEM_MAX, FB_HEM_WIND,
   FB_HIP_BACK, FB_HIP_C, FB_HIP_IDLE, FB_HIP_K, FB_HIP_REACH, FB_HIP_SLIDE, FB_HIP_TILT, FB_SHOULDER_ANSWER, FB_WAIST,
   fitBox, fullBody, type BodyAnchors, type Fit, type FullBody } from './fullbody'
+import { LimbRig, readLimbs, readPoses } from './limbs'
 import { BLINK_HOLD, PARAM_RANGES, blinkOpen, blinkOver, defaultParams, defaultTuning, eyeFade, ownTuning, smooth, type Params, type Tuning } from './params'
 import { DENT_R, REACT_GAP, REACT_POOL_MAX, REACT_SEED, SoftRig, TAKE, dentNorm, fieldOf, foldCap, latticeBox, meshSlope, pullSlopes, moveVertices, partsGains, partsOn, reactionDraw, reactionGoesOn, reactionIds, reactionOn, reactionPick, reactionRun, readParts, seeded, softRandom, stepReactions, vertexData, withinBudget, type PartDef, type PartsGains, type ReactFace, type ReactionIds, type TouchReaction } from './parts'
 
@@ -275,6 +276,10 @@ interface GLLayer {
   /** soft parts (rig.parts): for each part whose field takes in some of this layer's vertices, the part (index into
    *  Puppet.soft.runs), those vertices and what each keeps at rest (parts.ts vertexData) */
   inParts?: { k: number; i: Int32Array; d: Float32Array }[]
+  /** an arm or a wing (rig["x-limbs"], limbs.ts): its index in Puppet.limbs, which poses this layer on top of the body's motion */
+  limb?: number
+  /** a pose's drawing, or a layer a pose hides (rig["x-poses"]): its opacity is asked of Puppet.limbs each frame */
+  posed?: boolean
 }
 /** per vertex and bone (n x B, flat): the chain (index into Puppet.chainRuns), the segment its nearest point lies on, how
  *  far along it, the vertex's offset from that point, and its weight */
@@ -385,6 +390,9 @@ export const swayState = (): SwayState => ({ x: 0, vx: 0, px: 0, pvx: 0, ax: 0, 
 export interface Field { g: number; w: number; h: number; a: Float32Array }
 /** lattice cells (the meshes' one lattice) of the hair that hangs from the head: `w` x `h` from lattice cell (`ox`, `oy`), 1 = hangs */
 export interface Hang { ox: number; oy: number; w: number; h: number; r: Uint8Array }
+
+/** Kynesis: how much of a standing figure's vertical speed in the air its hair springs take, on top of the head's own */
+const HAIR_AIR = 0.1
 
 /** one step of the swing: the pivot's x this step (model px), the strength (0 holds it still at 0), the face width (its limit). The
  *  pivot's acceleration is low-passed (~40 ms) so a tracked face's jitter does not shake it */
@@ -534,6 +542,9 @@ export class Puppet {
   /** where the long hair ends (the swing's reach), and the body's coverage (less swing over it), set when a model is built */
   swayBottom = 0
   bodyCover?: Field
+  /** the character's arms and wings that are their own layers (limbs.ts); null when the model lists none */
+  limbs: LimbRig | null = null
+  private limbAt: [number, number] = [0, 0]
   /** ... and which hair hangs from the head (the rest keeps to the body) */
   hairHang?: Hang
   /** smoothed torso pose (degrees): the body lags the head */
@@ -568,7 +579,7 @@ export class Puppet {
   get grounded() { return !!this.fb }
   private fb: FullBody | null = null
   /** the hips' shift (model px) and its speed, their tilt (rad), the hem's spring (model px) */
-  private fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
+  private fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0, lift: 0, liftV: 0, air: 0 }
   /** body layers take the hips' tilt and the hem on top (deform sets it per layer; hair has its own chains) */
   private fbParts = false
   /** a full-body model's pose, worked out once per change (bodyOffset runs for every vertex): the waist's and the
@@ -899,6 +910,20 @@ export class Puppet {
     this.layers = built
     this.byId = new Map(this.layers.map((l) => [l.def.id, l]))
     this.soft = this.buildSoft(model)
+    // limbs (Kynesis, rig["x-limbs"]): each poses one body layer; one that is not valid is left out and its layer stays a plain one
+    const lr = readLimbs((model.rig as Record<string, unknown> | undefined)?.['x-limbs'], model.layers, A0.head.cx)
+    for (const why of lr.skipped) console.warn('Kynesis: ' + why)
+    // poses (rig["x-poses"]): gestures drawn as layers, swapped in for the body while they play
+    const pr = readPoses((model.rig as Record<string, unknown> | undefined)?.['x-poses'], model.layers)
+    for (const why of pr.skipped) console.warn('Kynesis: ' + why)
+    this.limbs = lr.limbs.length || pr.poses.length ? new LimbRig(lr.limbs, pr.poses) : null
+    if (this.limbs) {
+      const hid = new Set(pr.poses.flatMap((q) => q.hides))
+      for (const L of this.layers) {
+        const k = this.limbs.indexOf(L.def.id); if (k >= 0) L.limb = k
+        if (this.limbs.isPoseLayer(L.def.id) || hid.has(L.def.id)) L.posed = true
+      }
+    }
     // each iris's room toward the nose: the nose lies toward the eyes' midpoint (a view with one eye has no limit)
     this.nasal = {}
     const eyes = model.anchors.eyes
@@ -1402,6 +1427,10 @@ export class Puppet {
     const d = L.def, role = d.role || ''
     if (this.hidden.has(d.id)) return false
     if (d.group === 'body' ? this.bodyHidden : this.headHidden) return false
+    if (L.posed && this.limbs) {
+      if (this.limbs.layerAlpha(d.id) <= 0.01) return false
+      if (this.limbs.isPoseLayer(d.id)) return true      // its show rule only hides it from readers that have no poses
+    }
     if ((d.show || d.hide) && this.moodAlpha(d) <= 0.01) return false
     if (role === 'expr' || role === 'expr_brows') return this.exprAlpha(d) > 0.01
     if (role.startsWith('lid_')) return 1 - smooth(0.05, 0.35, role === 'lid_L' ? this.params.eyeLOpen : this.params.eyeROpen) > 0.01
@@ -1671,6 +1700,7 @@ export class Puppet {
       if (g > 0) {
         const hx0 = B.hem_x ? (B.hem_x[0] + B.hem_x[1]) / 2 : fb.hx
         out[0] += (m.hem + (x - hx0) * 0.012 * m.breath) * g
+        out[1] += m.lift * g  // Kynesis: the hem floats up in a fall and drops back on landing (stepFb)
       }
     }
   }
@@ -1693,6 +1723,13 @@ export class Puppet {
     const wind = k * FB_HEM_WIND * fw * (Math.sin(t * 1.3) + 0.5 * Math.sin(t * 2.9 + 0.6))
     m.hemV += (-FB_HEM_K * (m.hem - push - wind) - FB_HEM_C * m.hemV) * dt
     m.hem = Math.max(-FB_HEM_MAX * fw, Math.min(FB_HEM_MAX * fw, m.hem + m.hemV * dt))
+    // Kynesis: the hem trails the figure's vertical speed in the air (model px/s, y down): it floats up while falling,
+    // hangs a little lower while rising (cloth does not stretch: a fifth of the reach), and swings back on landing
+    const air = this.airY(), va = dt > 0 ? (air - m.air) / dt : 0, top = FB_HEM_MAX * fw * 1.6
+    m.air = air
+    const want = Math.max(-top, Math.min(top * 0.2, -k * FB_HEM_AIR * va))
+    m.liftV += (-FB_HEM_AIR_K * (m.lift - want) - FB_HEM_AIR_C * m.liftV) * dt
+    m.lift = Math.max(-top, Math.min(top * 0.2, m.lift + m.liftV * dt))
   }
 
   /** torso lags the head; the chest spring lags the torso (only when the rig asks for it) */
@@ -1781,17 +1818,31 @@ export class Puppet {
     stepSway(this.sway, 0.5 * hp[0] + 0.5 * (A.head.cx + bp[0]), dt, s, A.face[2] - A.face[0])
   }
 
+  /** Kynesis: a standing figure's flight in model px (y down, so <= 0 in the air). The picture's lift is applied by the
+   *  view, after the springs: without this they never felt a takeoff or a landing. 0 on a half-body model, whose move is
+   *  already part of what its springs follow, and before the first frame */
+  private airWas = 0
+  private airY() {
+    const sy = this.lastView[1]
+    return this.fb && this.move.y && Number.isFinite(sy) && sy ? -(this.move.y * 2) / Math.abs(sy) : 0
+  }
+
   private stepPhysics(dt: number) {
     const P = this.params, A = this.model.anchors
-    const ht: [number, number] = [0, 0]
+    const ht: [number, number] = [0, 0], air = this.airY()
     this.headXform(A.head.cx, A.hair_root_y, 0, P, ht)
+    ht[1] += air
     const inv = 1 / Math.max(dt, 1e-4)
     const vx = (ht[0] - this.lastHead.x) * inv, vy = (ht[1] - this.lastHead.y) * inv
     this.lastHead = { x: ht[0], y: ht[1], roll: P.angleZ }
+    // Kynesis: the flight's own speed, felt more than a head's bob is (HAIR_AIR): hair lifts in a fall and drops on landing
+    const va = (air - this.airWas) * inv
+    this.airWas = air
     const D = this.rig.hair_drive, dv = this.drive
     if (D) {  // the pivot's acceleration, low-passed (~40 ms) so a tracked face's jitter does not shake the hair
       const fp: [number, number] = [0, 0]
       this.headXform(A.head.cx, A.head.cy, 0, P, fp)
+      fp[1] += air
       if (!dv.started) Object.assign(dv, { x: fp[0], y: fp[1], vx: 0, vy: 0, ax: 0, ay: 0, started: true })
       const ks = Math.min(1, dt * 25)
       const svx = dv.vx + ((fp[0] - dv.x) * inv - dv.vx) * ks, svy = dv.vy + ((fp[1] - dv.y) * inv - dv.vy) * ks
@@ -1813,7 +1864,7 @@ export class Puppet {
         : Math.sin(this.time * (key === 'front' ? 1.9 : 1.15)) * (key === 'front' ? 0.6 : 1.8) * s * R.wind
       const gravity = -P.angleZ * 0.2 * s
       let ax = -k1 * (a.x - wind - gravity) - c1 * a.vx - vx * g * k1 * 0.06 * s
-      let ay = -k1 * a.y - c1 * a.vy - vy * g * k1 * 0.04 * s
+      let ay = -k1 * a.y - c1 * a.vy - vy * g * k1 * 0.04 * s - va * g * k1 * HAIR_AIR * s
       if (D) {
         const m = (key === 'front' ? D[0] : key === 'back' ? D[1] : D[2] ?? D[0]) * s
         ax -= dv.ax * m; ay -= dv.ay * m
@@ -1853,6 +1904,9 @@ export class Puppet {
       if (soft?.shifts.length) this.stepShift(subDt, t, gains!.cheek, gains!.mass)
     }
     if (S?.hasCheeks || this.reactFaces.length) this.stepReaction(dt, gains?.cheek ?? 0)
+    if (this.limbs && dt > 0) this.limbs.step(dt, this.time, P.breath, (L, o) => {
+      this.bodyOffset(L.a[0], L.a[1], P, o); o[1] -= this.move.y * this.model.canvas[1]
+    })
     if (mesh) this.deform(gains)
   }
 
@@ -1999,6 +2053,7 @@ export class Puppet {
         }
         if (L.skin) { this.skinOffset(L.skin, i, so); pt[0] += so[0]; pt[1] += so[1] }
         let X = pt[0], Y = pt[1]
+        if (L.limb !== undefined && this.limbs && !this.kfOff) { this.limbs.offset(L.limb, r[2 * i], r[2 * i + 1], this.limbAt); X += this.limbAt[0]; Y += this.limbAt[1] }
         if (L.wTwist && L.wTwist[i] > 0) X += chinDx * L.wTwist[i]
         if (L.wNeck && L.wNeck[i] > 0) {  // neckFollow: the head's roll about the neck, as headXform turns it
           const a = roll * L.wNeck[i], c = Math.cos(a), s = Math.sin(a)
@@ -2061,7 +2116,8 @@ export class Puppet {
           const [sx, sy] = this.lastView
           if (this.move.x && Number.isFinite(sx) && sx) w[0] += (this.move.x * 2) / Math.abs(sx)
           if (this.move.y && Number.isFinite(sy) && sy) w[1] -= (this.move.y * 2) / Math.abs(sy)
-        }
+        } else w[1] += this.airY()  // Kynesis: a standing figure's flight (a hop, a jump) throws the mass as its crouch does
+
         w[0] += hd[0] * P.angleX + hd[2] * P.angleZ; w[1] -= hd[1] * P.angleY
       } else { w[0] = R.anchor[0]; w[1] = R.anchor[1] }
       S.stepShift(R, { dt, time, gain: R.kind === 'mass' ? mass : cheek, root: w, roll: 0, mouth: P.mouthOpen, breath })
@@ -2460,6 +2516,11 @@ export class Puppet {
         }
         continue
       }
+      if (L.posed && this.limbs) {
+        const pa = this.limbs.layerAlpha(d.id) * (this.limbs.isPoseLayer(d.id) || !(d.show || d.hide) ? 1 : this.moodAlpha(d))
+        if (pa > 0.01) this.drawLayer(L, L.tex, pa)
+        continue
+      }
       const ma = d.show || d.hide ? this.moodAlpha(d) : 1
       if (ma > 0.01) this.drawLayer(L, L.tex, ma)
     }
@@ -2548,8 +2609,9 @@ export class Puppet {
     this.drive.started = false
     this.sway = swayState()
     this.body = { yaw: 0, roll: 0 }
+    this.limbs?.reset()
     this.bust = { x: 0, y: 0, vx: 0, vy: 0, px: 0, py: 0 }
-    this.fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0 }
+    this.fbm = { hs: 0, hv: 0, tilt: 0, tanTilt: 0, hem: 0, hemV: 0, breath: 0, lift: 0, liftV: 0, air: 0 }
     this.crouch = 0; this.dip = 0; this.pv.roll = NaN
     this.soft?.reset()
     this.reactFaces = []; this.pressN = 0

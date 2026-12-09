@@ -12,7 +12,14 @@ export interface ControlStage {
         beats?: Beat[];
         seconds?: number;
     }): Promise<void>;
+    /** a voice that arrives in pieces (see Stage.speakStream); perform() uses it for a ReadableStream or async iterable */
+    speakStream?(source: ReadableStream<StreamPiece> | AsyncIterable<StreamPiece>, options?: {
+        text?: string;
+        beats?: Beat[];
+    }): unknown;
 }
+/** a piece of a streamed voice (see kynesis/voice StreamChunk) */
+type StreamPiece = Uint8Array | ArrayBuffer | ArrayBufferView | Float32Array;
 /** where a "look" tag or tool argument points: x, y in -1..1, y up */
 export declare const LOOKS: Record<string, [number, number] | null>;
 export interface Parsed {
@@ -80,7 +87,10 @@ export declare function toolSchema(stage: ControlStage): {
 /** an "avatar" tool call's arguments (an object or its JSON) -> beats. Throws on text that is not JSON */
 export declare function fromToolCall(args: unknown): Beat[];
 /** Acts a parsed reply: with audio, speaks it and fires each beat when the speech reaches its place; without audio,
- *  spreads the beats over `seconds` (default: the time it takes to read the text). Returns the timers' cancel */
-export declare function perform(stage: ControlStage, parsed: Pick<Parsed, 'text' | 'beats'>, audio?: string | Blob | ArrayBuffer | Response | null, seconds?: number): () => void;
+ *  spreads the beats over `seconds` (default: the time it takes to read the text). Audio still arriving (a ReadableStream
+ *  or an async iterable of pieces, on a stage with speakStream) plays as it comes, its length unknown: each beat fires
+ *  when the voice reaches its word. Returns the timers' cancel */
+export declare function perform(stage: ControlStage, parsed: Pick<Parsed, 'text' | 'beats'>, audio?: string | Blob | ArrayBuffer | Response | ReadableStream<StreamPiece> | AsyncIterable<StreamPiece> | null, seconds?: number): () => void;
 /** Runs the beats of a tool call: each at its `at` seconds from now. Returns the timers' cancel */
 export declare function runBeats(stage: Pick<ControlStage, 'beat'>, beats: Beat[]): () => void;
+export {};

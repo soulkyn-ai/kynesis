@@ -693,6 +693,8 @@ export function seeded(seed: number): () => number {
 
 /** a soft limit: about v while small, never past m */
 const softLimit = (v: number, m: number) => m * Math.tanh(v / m)
+/** Kynesis: the most a body's acceleration throws a mass, as a share of its reach held steadily (stepShift) */
+export const THROW_REACH = 0.6
 /** a shift spring this close to rest, with nothing pulling it from there, is at rest exactly (model px, px/s) */
 const REST_PX = 1e-4, REST_PX_SPEED = 1e-3
 
@@ -1087,8 +1089,11 @@ export class SoftRig {
       this.follow(R, wx, wy, dt)
       const g = k.gain, w = 2 * Math.PI * D.hz, w2 = w * w, lm = 0.5 * D.max, inv = 1 / Math.max(dt, 1e-4)
       const dm = Math.max(0, mouth - R.mouth) * inv; R.mouth = mouth
-      const fx = g * (-D.drive * D.side * R.a[0] - w2 * softLimit(D.lag * R.v[0], lm))
-      const fy = g * (-D.drive * R.a[1] - w2 * softLimit(D.lag * R.v[1], lm) + D.talk * dm)
+      // Kynesis: the throw is kept within what would hold the mass at THROW_REACH of its reach. A jump's takeoff and
+      // landing are ten times a sway's acceleration: unbounded, the mass slammed from one limit to the other
+      const cap = (THROW_REACH * D.max * w2) / Math.max(1e-6, D.drive)
+      const fx = g * (-D.drive * softLimit(D.side * R.a[0], cap) - w2 * softLimit(D.lag * R.v[0], lm))
+      const fy = g * (-D.drive * softLimit(R.a[1], cap) - w2 * softLimit(D.lag * R.v[1], lm) + D.talk * dm)
       const by = -g * D.breath * (Number.isFinite(k.breath) ? k.breath! : 0)
       this.spring(R, 0, w, D.damp, fx, fy, 0, by, dt)
       if (R.lobes > 1) this.spring(R, 1, w * D.pair.hz, D.damp, fx, fy, 0, by, dt)

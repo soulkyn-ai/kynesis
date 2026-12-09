@@ -207,6 +207,8 @@ export declare function readParts(model: {
         parts?: unknown;
     };
 }, warn?: (why: string) => void): Part[];
+/** Kynesis: the most a body's acceleration throws a mass, as a share of its reach held steadily (stepShift) */
+export declare const THROW_REACH = 0.6;
 /** What a cheek held shows (Puppet.touchReaction): `expression` at `weight`, from the press until `tap` s after the
  *  pointer lets go. By gesture, others: presses that each come within `gap` s of the last one letting go are a run, and
  *  from its `poke.from`-th press poke's expression shows, from its `many.from`-th many's (over poke's); a press held
