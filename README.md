@@ -3,7 +3,7 @@
 Living 2.5D characters for the web: a character that breathes, blinks, talks with lip sync, emotes, jumps and
 reacts to touch, standing in a room that can be relit, and that a language model can drive while it speaks.
 
-TypeScript, WebGL2, no runtime dependency. About 195 KB of JavaScript, built to `dist/`.
+TypeScript, WebGL2, no runtime dependency. About 240 KB of JavaScript, built to `dist/`. Version 0.2.0.
 
 ```js
 import { createStage } from './dist/kynesis.js'
@@ -102,8 +102,9 @@ Kynesis is licensed under the **Apache License 2.0** ([LICENSE](LICENSE), [NOTIC
 
 - The character engine is derived from **[LivLiv Player](https://github.com/livliv-dev/player)** 0.6.2 by LivLiv
   (Apache-2.0). Most of `src/` is their work: the renderer, the motion, the lip sync, the package format. We
-  removed webcam tracking, VRM and PNGTuber support, and added the room, the stage, the persona format and the
-  control layer. Files of theirs that we changed say so at the top. A package that asks for a watermark still gets
+  removed webcam tracking, VRM and PNGTuber support. Ours: the room, the stage and the persona format, the control
+  layer, limbs and gesture poses, the jump and what it does to hair, chest and hem, idle life, the lamp on the
+  character, lip shapes from text and streamed speech. Files of theirs that we changed say so at the top. A package that asks for a watermark still gets
   it, exactly as in their player.
 - The room module adapts the method and the shadow-march shader of
   **[playbanana3](https://github.com/xikhar/playbanana3)** by Shikhar Mishra (MIT).

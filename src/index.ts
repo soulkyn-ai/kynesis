@@ -27,7 +27,7 @@ export type { LimbAction, LimbDef, PoseDef } from './runtime/limbs'
 import type { ActionId } from './base'
 
 /** this package's version */
-export const VERSION = '0.1.0'
+export const VERSION = '0.2.0'
 /** the engine this one is derived from (Apache-2.0) */
 export const DERIVED_FROM = '@livliv-dev/player 0.6.2'
 

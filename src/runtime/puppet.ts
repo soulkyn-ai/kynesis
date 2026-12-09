@@ -1,3 +1,5 @@
+// Modified for Kynesis, 2026: hooks for limb and pose layers (limbs.ts), a jump's flight reaching the hair, the soft
+// masses and the hem, and per-layer opacity while a pose shows.
 // LivLiv puppet runtime: loads a LivLiv model (layers + anchors: format.ts reads model.json, v4 `livliv-model` or v3
 // `livemaker-puppet`) and animates it with an automatic rig. WebGL2, no dependencies.
 //

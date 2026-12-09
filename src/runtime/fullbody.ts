@@ -1,3 +1,4 @@
+// Modified for Kynesis, 2026: a vertical hem spring fed by a jump's flight.
 // A full-body model: one tall canvas (1536 x 3072) through the same build, with the body's points in
 // anchors.body and the head-chest window in anchors.frame. The upper body moves as on a half-body model; the whole
 // figure stays with it (no body capture: the upper body leads, the rest follows):

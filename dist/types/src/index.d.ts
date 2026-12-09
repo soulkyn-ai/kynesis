@@ -15,7 +15,7 @@ import { type LimbAction } from './runtime/limbs.js';
 export type { LimbAction, LimbDef, PoseDef } from './runtime/limbs.js';
 import type { ActionId } from './base.js';
 /** this package's version */
-export declare const VERSION = "0.1.0";
+export declare const VERSION = "0.2.0";
 /** the engine this one is derived from (Apache-2.0) */
 export declare const DERIVED_FROM = "@livliv-dev/player 0.6.2";
 /** where a model comes from: the URL of its model.json, of the folder holding it, or of a .livliv package (relative URLs

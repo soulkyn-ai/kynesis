@@ -1,6 +1,6 @@
 {
   "name": "kynesis",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Kynesis: living 2.5D characters for the web. A character player with lip sync, a relightable room, a stage that runs a persona (recorded lines, moods, touch zones), and a control layer for language models. WebGL2, no runtime dependency. The character engine is derived from LivLiv Player (Apache-2.0).",
   "license": "Apache-2.0",
   "homepage": "https://github.com/soulkyn-ai/kynesis#readme",

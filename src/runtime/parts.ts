@@ -1,3 +1,4 @@
+// Modified for Kynesis, 2026: a bound on how far a jump throws a soft mass.
 // Soft parts (model.json `rig.parts`, format 4.3): regions of the picture that move on their own, added to a character
 // after it is built and without changing any image. A part is a field of weights over the model's lattice, a way the
 // weights move what lies in it, and the drivers that push it. Every layer's vertices inside the field move by the same
